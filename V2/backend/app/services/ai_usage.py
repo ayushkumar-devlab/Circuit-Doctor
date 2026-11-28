@@ -1,9 +1,12 @@
+import contextlib
+import contextvars
+import hashlib
 import logging
 import math
 import random
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -12,6 +15,24 @@ from typing import Any, Callable, Optional
 from app.services.gemini_service import GeminiServiceError
 
 logger = logging.getLogger(__name__)
+
+_current_user_id_var: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "circuit_doc_current_user_id", default=None
+)
+
+
+@contextlib.contextmanager
+def scoped_usage_user(user_id: Optional[str]) -> Iterator[None]:
+    """Bind authenticated user identity for nested AI quota reservations."""
+    token = _current_user_id_var.set(user_id)
+    try:
+        yield
+    finally:
+        _current_user_id_var.reset(token)
+
+
+def _user_quota_doc_suffix(user_id: str) -> str:
+    return hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:32]
 
 
 class AIQuotaExceededError(GeminiServiceError):
@@ -50,13 +71,16 @@ class AIUsageTracker:
     def __init__(
         self,
         max_daily_requests: int = 30,
+        max_user_daily_requests: int = 10,
         now_fn: Optional[Callable[[], datetime]] = None,
     ) -> None:
         self._max_daily_requests = max(1, max_daily_requests)
+        self._max_user_daily_requests = max(1, max_user_daily_requests)
         self._now_fn = now_fn or (lambda: datetime.now(timezone.utc))
         self._lock = threading.Lock()
         self._current_day: date = self._now_fn().date()
         self._daily_count: int = 0
+        self._user_daily_counts: dict[str, int] = {}
         self._records: list[AIUsageRecord] = []
 
     def _rollover_if_needed(self) -> None:
@@ -64,15 +88,28 @@ class AIUsageTracker:
         if today != self._current_day:
             self._current_day = today
             self._daily_count = 0
+            self._user_daily_counts.clear()
 
-    def reserve_daily_slot(self) -> int:
-        """Reserve one request from the daily application budget or fail clearly."""
+    def reserve_daily_slot(self, user_id: Optional[str] = None) -> int:
+        """Reserve one request from the per-user and global daily budgets or fail clearly."""
+        effective_user = user_id if user_id is not None else _current_user_id_var.get()
         with self._lock:
             self._rollover_if_needed()
+            if effective_user:
+                user_count = self._user_daily_counts.get(effective_user, 0)
+                if user_count >= self._max_user_daily_requests:
+                    raise AIQuotaExceededError(
+                        f"Per-user daily AI request budget ({self._max_user_daily_requests}) exhausted. "
+                        "Free-tier safety cap prevents further AI calls today."
+                    )
             if self._daily_count >= self._max_daily_requests:
                 raise AIQuotaExceededError(
                     f"Daily application AI request budget ({self._max_daily_requests}) exhausted. "
                     "Free-tier safety cap prevents further AI calls today."
+                )
+            if effective_user:
+                self._user_daily_counts[effective_user] = (
+                    self._user_daily_counts.get(effective_user, 0) + 1
                 )
             self._daily_count += 1
             return self._daily_count
@@ -133,11 +170,13 @@ class FirestoreDailyUsageTracker:
         *,
         collection_name: str = "ai_usage_daily",
         max_daily_requests: int = 30,
+        max_user_daily_requests: int = 10,
         client: Optional[Any] = None,
         now_fn: Optional[Callable[[], datetime]] = None,
     ) -> None:
         self._collection_name = collection_name
         self._max_daily_requests = max(1, max_daily_requests)
+        self._max_user_daily_requests = max(1, max_user_daily_requests)
         self._now_fn = now_fn or (lambda: datetime.now(timezone.utc))
         self._lock = threading.Lock()
         self._records: list[AIUsageRecord] = []
@@ -155,8 +194,9 @@ class FirestoreDailyUsageTracker:
                     "Firestore daily AI usage store is configured but unavailable."
                 ) from exc
 
-    def reserve_daily_slot(self) -> int:
-        """Atomically reserve one daily AI slot in Firestore using a transaction."""
+    def reserve_daily_slot(self, user_id: Optional[str] = None) -> int:
+        """Atomically reserve one global (and per-user) daily AI slot in Firestore."""
+        effective_user = user_id if user_id is not None else _current_user_id_var.get()
         now = self._now_fn()
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
@@ -165,28 +205,64 @@ class FirestoreDailyUsageTracker:
         try:
             from google.cloud import firestore  # type: ignore
 
-            doc_ref = self._client.collection(self._collection_name).document(day_key)
+            global_ref = self._client.collection(self._collection_name).document(day_key)
+            user_ref = (
+                self._client.collection(self._collection_name).document(
+                    f"{day_key}__user__{_user_quota_doc_suffix(effective_user)}"
+                )
+                if effective_user
+                else None
+            )
             transaction = self._client.transaction()
 
             @firestore.transactional
             def _reserve_in_tx(tx: Any) -> int:
-                snap = doc_ref.get(transaction=tx)
-                current = int((snap.to_dict() or {}).get("count", 0)) if snap.exists else 0
-                if current >= self._max_daily_requests:
+                global_snap = global_ref.get(transaction=tx)
+                global_current = (
+                    int((global_snap.to_dict() or {}).get("count", 0))
+                    if global_snap.exists
+                    else 0
+                )
+
+                user_current = 0
+                if user_ref is not None:
+                    user_snap = user_ref.get(transaction=tx)
+                    user_current = (
+                        int((user_snap.to_dict() or {}).get("count", 0))
+                        if user_snap.exists
+                        else 0
+                    )
+                    if user_current >= self._max_user_daily_requests:
+                        raise AIQuotaExceededError(
+                            f"Per-user daily AI request budget ({self._max_user_daily_requests}) exhausted. "
+                            "Free-tier safety cap prevents further AI calls today."
+                        )
+
+                if global_current >= self._max_daily_requests:
                     raise AIQuotaExceededError(
                         f"Daily application AI request budget ({self._max_daily_requests}) exhausted. "
                         "Free-tier safety cap prevents further AI calls today."
                     )
-                new_count = current + 1
+
+                new_global = global_current + 1
                 tx.set(
-                    doc_ref,
+                    global_ref,
                     {
-                        "count": new_count,
+                        "count": new_global,
                         "updated_at": now,
                         "schema_version": 1,
                     },
                 )
-                return new_count
+                if user_ref is not None:
+                    tx.set(
+                        user_ref,
+                        {
+                            "count": user_current + 1,
+                            "updated_at": now,
+                            "schema_version": 1,
+                        },
+                    )
+                return new_global
 
             reserved = _reserve_in_tx(transaction)
         except AIQuotaExceededError:
@@ -245,13 +321,18 @@ def create_usage_tracker(
     store: Optional[Any] = None,
 ) -> AIUsageTracker | FirestoreDailyUsageTracker:
     """Create the configured daily AI usage tracker without falling back on Firestore errors."""
+    max_user = getattr(settings, "max_user_daily_ai_requests", 10)
     if settings.session_store == "memory":
-        return AIUsageTracker(max_daily_requests=settings.max_daily_ai_requests)
+        return AIUsageTracker(
+            max_daily_requests=settings.max_daily_ai_requests,
+            max_user_daily_requests=max_user,
+        )
     if settings.session_store == "firestore":
         client = getattr(store, "_client", None)
         return FirestoreDailyUsageTracker(
             collection_name=settings.ai_usage_collection,
             max_daily_requests=settings.max_daily_ai_requests,
+            max_user_daily_requests=max_user,
             client=client,
         )
     raise ValueError(

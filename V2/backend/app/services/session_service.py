@@ -27,6 +27,7 @@ from app.services.ai_usage import (
     AIQuotaExceededError,
     AIRateLimitError,
     AIUsageTracker,
+    scoped_usage_user,
 )
 from app.services.diagnostic_service import (
     DiagnosticService,
@@ -37,7 +38,11 @@ from app.services.gemini_service import (
     GeminiServiceError,
 )
 from app.services.image_service import preprocess_circuit_image
-from app.services.session_store import SessionStore, generate_session_id
+from app.services.session_store import (
+    SessionNotFoundError,
+    SessionStore,
+    generate_session_id,
+)
 from app.services.state_machine import (
     StateTransitionError,
     append_diagnostic_log,
@@ -110,12 +115,22 @@ class SessionService:
             session.ai_followup_count += 1
         return self._store.update(session, expected_version=session.version)
 
+    def _authorize_session(
+        self, session: DiagnosticSession, actor_id: Optional[str]
+    ) -> None:
+        if not getattr(self._settings, "iap_auth_required", False):
+            return
+        if not actor_id or not session.owner_id or session.owner_id != actor_id:
+            # Return 404 without leaking session existence or cross-user ownership
+            raise SessionNotFoundError("Session not found.")
+
     def create_session(
         self,
         *,
         raw_image_bytes: bytes,
         problem: str,
         specs_raw: Optional[str] = None,
+        owner_id: Optional[str] = None,
     ) -> CreateSessionResponse:
         clean_problem = (problem or "").strip()
         if not clean_problem:
@@ -140,6 +155,8 @@ class SessionService:
         preprocessed = preprocess_circuit_image(
             raw_image_bytes,
             max_bytes=self._settings.max_image_bytes,
+            max_pixels=getattr(self._settings, "max_image_pixels", 4_000_000),
+            max_dimension=getattr(self._settings, "max_image_dimension", 4096),
         )
 
         if self._settings.max_ai_requests_per_session < 1:
@@ -156,6 +173,7 @@ class SessionService:
         specs_serialized = json.dumps(parsed_specs) if parsed_specs is not None else None
         session = DiagnosticSession(
             session_id=generate_session_id(),
+            owner_id=owner_id,
             problem_description=clean_problem,
             status=SessionStatus.INVESTIGATING,
             step=WorkflowStep.OBSERVE,
@@ -175,11 +193,12 @@ class SessionService:
         )
         stored = self._store.create(session)
 
-        return self._run_perception_and_update(
-            stored=stored,
-            preprocessed_bytes=preprocessed.data,
-            specs_serialized=specs_serialized,
-        )
+        with scoped_usage_user(owner_id):
+            return self._run_perception_and_update(
+                stored=stored,
+                preprocessed_bytes=preprocessed.data,
+                specs_serialized=specs_serialized,
+            )
 
     def _run_perception_and_update(
         self,
@@ -229,9 +248,11 @@ class SessionService:
         *,
         session_id: str,
         raw_image_bytes: bytes,
+        owner_id: Optional[str] = None,
     ) -> CreateSessionResponse:
         """Retry initial perception on an existing pending/failed session without creating a duplicate."""
         session = self._store.get(session_id)
+        self._authorize_session(session, owner_id)
         if session.status == SessionStatus.RESOLVED:
             raise ConflictError("Session is already Resolved.")
         if session.confirmed_circuit is not None or session.perception_state == "completed":
@@ -240,21 +261,26 @@ class SessionService:
         preprocessed = preprocess_circuit_image(
             raw_image_bytes,
             max_bytes=self._settings.max_image_bytes,
+            max_pixels=getattr(self._settings, "max_image_pixels", 4_000_000),
+            max_dimension=getattr(self._settings, "max_image_dimension", 4096),
         )
         session = self._reserve_session_ai_quota(session, is_followup=False)
-        return self._run_perception_and_update(
-            stored=session,
-            preprocessed_bytes=preprocessed.data,
-            specs_serialized=session.specs_json,
-        )
+        with scoped_usage_user(owner_id):
+            return self._run_perception_and_update(
+                stored=session,
+                preprocessed_bytes=preprocessed.data,
+                specs_serialized=session.specs_json,
+            )
 
     def confirm_session(
         self,
         *,
         session_id: str,
         client_circuit_model: CircuitModel,
+        owner_id: Optional[str] = None,
     ) -> ConfirmSessionResponse:
         session = self._store.get(session_id)
+        self._authorize_session(session, owner_id)
         if session.status == SessionStatus.RESOLVED:
             raise ConflictError("Session is already Resolved.")
 
@@ -276,10 +302,11 @@ class SessionService:
 
         assert session.confirmed_circuit is not None
         try:
-            hypotheses, first_test, notes = self._diagnostic.generate_initial_diagnosis(
-                problem_description=session.problem_description,
-                confirmed_circuit=session.confirmed_circuit,
-            )
+            with scoped_usage_user(owner_id):
+                hypotheses, first_test, notes = self._diagnostic.generate_initial_diagnosis(
+                    problem_description=session.problem_description,
+                    confirmed_circuit=session.confirmed_circuit,
+                )
         except (
             AIProviderUnavailableError,
             AIRateLimitError,
@@ -315,8 +342,10 @@ class SessionService:
         *,
         session_id: str,
         req: ObservationRequest,
+        owner_id: Optional[str] = None,
     ) -> ObservationResponse:
         session = self._store.get(session_id)
+        self._authorize_session(session, owner_id)
         if session.confirmed_circuit is None or not session.confirmed_circuit.confirmed_by_student:
             raise ConflictError(
                 "Circuit model must be confirmed before submitting measurements."
@@ -381,14 +410,15 @@ class SessionService:
                 # Persist session quota reservation before invoking external AI provider
                 session = self._reserve_session_ai_quota(session, is_followup=True)
 
-                proposals, proposed_next, notes = self._diagnostic.generate_followup_diagnosis(
-                    problem_description=session.problem_description,
-                    confirmed_circuit=session.confirmed_circuit,
-                    hypotheses=session.hypotheses,
-                    existing_tests=session.tests,
-                    latest_measurement=measurement,
-                    latest_verdict=verdict,
-                )
+                with scoped_usage_user(owner_id):
+                    proposals, proposed_next, notes = self._diagnostic.generate_followup_diagnosis(
+                        problem_description=session.problem_description,
+                        confirmed_circuit=session.confirmed_circuit,
+                        hypotheses=session.hypotheses,
+                        existing_tests=session.tests,
+                        latest_measurement=measurement,
+                        latest_verdict=verdict,
+                    )
                 apply_hypothesis_proposals(session, proposals, verdict=verdict)
                 if proposed_next is not None:
                     issue_test_step(
@@ -428,8 +458,11 @@ class SessionService:
             ai_followup_error=ai_followup_error,
         )
 
-    def get_session(self, session_id: str) -> SessionDetailResponse:
+    def get_session(
+        self, session_id: str, *, owner_id: Optional[str] = None
+    ) -> SessionDetailResponse:
         session = self._store.get(session_id)
+        self._authorize_session(session, owner_id)
         active_circuit = session.confirmed_circuit or session.detected_circuit
         return SessionDetailResponse(
             session_id=session.session_id,
@@ -447,8 +480,11 @@ class SessionService:
             updated_at=session.updated_at,
         )
 
-    def get_report(self, session_id: str) -> SessionReportResponse:
+    def get_report(
+        self, session_id: str, *, owner_id: Optional[str] = None
+    ) -> SessionReportResponse:
         session = self._store.get(session_id)
+        self._authorize_session(session, owner_id)
         active_circuit = session.confirmed_circuit or session.detected_circuit
 
         measurements = [

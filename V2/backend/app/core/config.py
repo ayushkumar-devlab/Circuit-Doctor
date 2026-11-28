@@ -35,13 +35,24 @@ class Settings:
     max_ai_requests_per_session: int = 5
     max_followup_ai_requests_per_session: int = 3
     max_daily_ai_requests: int = 30
+    max_user_daily_ai_requests: int = 10
     max_ai_retries: int = 1
     max_retry_delay_seconds: float = 2.0
     max_image_bytes: int = 10 * 1024 * 1024
+    max_image_pixels: int = 4_000_000
+    max_image_dimension: int = 4096
     session_store: str = "memory"
     firestore_collection: str = "circuit_doc_sessions"
     ai_usage_collection: str = "ai_usage_daily"
+    ai_rate_limit_collection: str = "ai_rate_limits"
     session_ttl_seconds: int = 86400
+    iap_auth_required: bool = False
+    iap_jwt_audience: Optional[str] = None
+    iap_certs_url: str = "https://www.gstatic.com/iap/verify/public_key"
+    iap_certs_cache_ttl_seconds: int = 3600
+    rate_limit_enabled: bool = True
+    rate_limit_window_seconds: int = 60
+    rate_limit_max_requests: int = 10
     cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
     enable_api_docs: bool = True
     max_problem_length: int = 2000
@@ -73,13 +84,28 @@ def get_settings() -> Settings:
             os.getenv("MAX_FOLLOWUP_AI_REQUESTS_PER_SESSION", "3")
         ),
         max_daily_ai_requests=int(os.getenv("MAX_DAILY_AI_REQUESTS", "30")),
+        max_user_daily_ai_requests=int(os.getenv("MAX_USER_DAILY_AI_REQUESTS", "10")),
         max_ai_retries=int(os.getenv("MAX_AI_RETRIES", "1")),
         max_retry_delay_seconds=float(os.getenv("MAX_RETRY_DELAY_SECONDS", "2.0")),
         max_image_bytes=int(os.getenv("MAX_IMAGE_BYTES", str(10 * 1024 * 1024))),
+        max_image_pixels=int(os.getenv("MAX_IMAGE_PIXELS", "4000000")),
+        max_image_dimension=int(os.getenv("MAX_IMAGE_DIMENSION", "4096")),
         session_store=os.getenv("SESSION_STORE", "memory").strip().lower(),
         firestore_collection=os.getenv("FIRESTORE_COLLECTION", "circuit_doc_sessions"),
         ai_usage_collection=os.getenv("AI_USAGE_COLLECTION", "ai_usage_daily"),
+        ai_rate_limit_collection=os.getenv("AI_RATE_LIMIT_COLLECTION", "ai_rate_limits"),
         session_ttl_seconds=int(os.getenv("SESSION_TTL_SECONDS", "86400")),
+        iap_auth_required=_parse_bool(os.getenv("IAP_AUTH_REQUIRED"), False),
+        iap_jwt_audience=os.getenv("IAP_JWT_AUDIENCE") or None,
+        iap_certs_url=os.getenv(
+            "IAP_CERTS_URL", "https://www.gstatic.com/iap/verify/public_key"
+        ),
+        iap_certs_cache_ttl_seconds=int(
+            os.getenv("IAP_CERTS_CACHE_TTL_SECONDS", "3600")
+        ),
+        rate_limit_enabled=_parse_bool(os.getenv("RATE_LIMIT_ENABLED"), True),
+        rate_limit_window_seconds=int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60")),
+        rate_limit_max_requests=int(os.getenv("RATE_LIMIT_MAX_REQUESTS", "10")),
         cors_origins=_parse_csv(
             os.getenv("CORS_ORIGINS"),
             ("http://localhost:5173", "http://127.0.0.1:5173"),

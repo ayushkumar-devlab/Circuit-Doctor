@@ -70,6 +70,7 @@ class DiagnosticSession(BaseModel):
     """Complete deterministic session state."""
 
     session_id: str = Field(..., min_length=8, max_length=128)
+    owner_id: Optional[str] = None
     problem_description: str = Field(..., min_length=1, max_length=2000)
     status: SessionStatus = SessionStatus.INVESTIGATING
     step: WorkflowStep = WorkflowStep.OBSERVE

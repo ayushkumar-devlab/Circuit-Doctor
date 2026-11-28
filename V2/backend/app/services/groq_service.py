@@ -75,6 +75,8 @@ class GroqService:
         preprocessed = preprocess_circuit_image(
             raw_image_bytes,
             max_bytes=self._settings.max_image_bytes,
+            max_pixels=getattr(self._settings, "max_image_pixels", 4_000_000),
+            max_dimension=getattr(self._settings, "max_image_dimension", 4096),
         )
         encoded_image = base64.b64encode(preprocessed.data).decode("ascii")
         user_prompt = build_perception_user_prompt(problem_description)
