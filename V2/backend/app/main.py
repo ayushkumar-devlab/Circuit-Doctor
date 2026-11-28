@@ -1,0 +1,143 @@
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+
+from app.core.config import SUPPORTED_AI_PROVIDERS, Settings, get_settings
+from app.models.api import ErrorResponse, HealthResponse
+from app.routes.sessions import router as sessions_router
+from app.services.ai_usage import create_usage_tracker
+from app.services.diagnostic_service import DiagnosticService
+from app.services.gemini_service import GeminiService
+from app.services.groq_service import GroqService
+from app.services.session_service import SessionService
+from app.services.session_store import SessionStore, create_session_store
+
+
+def create_app(
+    *,
+    settings: Optional[Settings] = None,
+    store: Optional[SessionStore] = None,
+    gemini_service: Optional[Any] = None,
+    diagnostic_service: Optional[DiagnosticService] = None,
+) -> FastAPI:
+    """Create and configure the Circuit Doc FastAPI application."""
+    cfg = settings or get_settings()
+    if cfg.ai_provider not in SUPPORTED_AI_PROVIDERS:
+        raise ValueError(
+            f"Unsupported AI_PROVIDER '{cfg.ai_provider}'. "
+            f"Expected one of: {', '.join(SUPPORTED_AI_PROVIDERS)}."
+        )
+    resolved_store = store or create_session_store(cfg)
+    usage_tracker = create_usage_tracker(cfg, store=resolved_store)
+    if gemini_service is not None:
+        resolved_perception = gemini_service
+    elif cfg.ai_provider == "groq":
+        resolved_perception = GroqService(settings=cfg, usage_tracker=usage_tracker)
+    else:
+        resolved_perception = GeminiService(settings=cfg, usage_tracker=usage_tracker)
+    resolved_diag = diagnostic_service or DiagnosticService(
+        settings=cfg, usage_tracker=usage_tracker
+    )
+
+    app = FastAPI(
+        title="Circuit Doc API",
+        version="2.0.0",
+        docs_url="/docs" if cfg.enable_api_docs else None,
+        redoc_url="/redoc" if cfg.enable_api_docs else None,
+        openapi_url="/openapi.json" if cfg.enable_api_docs else None,
+    )
+
+    app.state.settings = cfg
+    app.state.session_store = resolved_store
+    app.state.usage_tracker = usage_tracker
+    app.state.session_service = SessionService(
+        settings=cfg,
+        store=resolved_store,
+        gemini_service=resolved_perception,
+        diagnostic_service=resolved_diag,
+        usage_tracker=usage_tracker,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(cfg.cors_origins),
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type"],
+    )
+
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.exception_handler(HTTPException)
+    async def http_exception_handler(request: Request, exc: HTTPException):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=ErrorResponse(
+                error=f"HTTP_{exc.status_code}",
+                detail=str(exc.detail),
+            ).model_dump(),
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception):
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content=ErrorResponse(
+                error="INTERNAL_SERVER_ERROR",
+                detail="An unexpected internal error occurred.",
+            ).model_dump(),
+        )
+
+    @app.get("/health", response_model=HealthResponse, tags=["health"])
+    async def health() -> HealthResponse:
+        return HealthResponse(
+            status="ok",
+            service="Circuit Doc API",
+            session_store=cfg.session_store,
+        )
+
+    app.include_router(sessions_router)
+
+    if cfg.static_dir:
+        static_root = Path(cfg.static_dir).resolve()
+        index_file = static_root / "index.html"
+        if static_root.is_dir() and index_file.is_file():
+            static_asset_exts = {
+                ".js", ".css", ".png", ".jpg", ".jpeg", ".webp",
+                ".svg", ".ico", ".map", ".json", ".woff", ".woff2", ".txt",
+            }
+
+            @app.get("/{full_path:path}", include_in_schema=False)
+            async def serve_spa(full_path: str):
+                clean = full_path.lstrip("/")
+                if (
+                    clean == "api"
+                    or clean.startswith("api/")
+                    or clean in ("health", "docs", "redoc", "openapi.json")
+                ):
+                    raise HTTPException(status_code=404, detail="Not found")
+
+                if clean:
+                    candidate = (static_root / clean).resolve()
+                    if candidate.is_relative_to(static_root) and candidate.is_file():
+                        return FileResponse(candidate)
+                    if clean.startswith("assets/") or Path(clean).suffix.lower() in static_asset_exts:
+                        raise HTTPException(status_code=404, detail="Asset not found")
+
+                return FileResponse(index_file)
+
+    return app
+
+
+app = create_app()

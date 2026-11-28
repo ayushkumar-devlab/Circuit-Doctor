@@ -2,3 +2,27 @@ venv/
 __pycache__/ 
 *.pyc 
 .env 
+.env
+.env.*
+!.env.example
+venv/
+.venv/
+.venv-*/
+**/venv/
+**/.venv/
+**/.venv-*/
+**/node_modules/
+**/dist/
+**/__pycache__/
+*.py[cod]
+**/.pytest_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+*.pem
+*.key
+*service-account*.json
+*serviceAccount*.json
+
+# TypeScript build cache
+*.tsbuildinfo

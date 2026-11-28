@@ -1,0 +1,516 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+} from 'react'
+import {
+  AlertCircle,
+  ArrowRight,
+  FolderOpen,
+  RefreshCw,
+  Trash2,
+  Upload,
+} from 'lucide-react'
+import { ChamferPanel } from '../components/ChamferPanel'
+import { SessionStatusBadge } from '../components/Badges'
+import { LoadingSkeleton } from '../components/LoadingSkeleton'
+import { ApiError, apiClient } from '../services/api'
+import type {
+  CreateSessionResponse,
+  RecentSessionSummary,
+  SessionDetailResponse,
+} from '../types/api'
+import { formatApiErrorMessage } from '../utils/errors'
+import { validateCircuitImageFile } from '../utils/validation'
+
+interface DashboardPageProps {
+  recentSessions: RecentSessionSummary[]
+  pendingPerceptionSession?: SessionDetailResponse | null
+  onPendingPerceptionCreated?: (sessionId: string, problem: string) => void
+  onClearPendingPerception?: () => void
+  onSessionCreated: (
+    res: CreateSessionResponse,
+    problem: string,
+    imageFile: File
+  ) => void
+  onOpenSession: (sessionId: string) => Promise<void>
+}
+
+export function DashboardPage({
+  recentSessions,
+  pendingPerceptionSession = null,
+  onPendingPerceptionCreated,
+  onClearPendingPerception,
+  onSessionCreated,
+  onOpenSession,
+}: DashboardPageProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const submitLockRef = useRef(false)
+  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [dragActive, setDragActive] = useState(false)
+
+  const [problem, setProblem] = useState(
+    () => pendingPerceptionSession?.problem_description || ''
+  )
+  const [specsJson, setSpecsJson] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const [resumeId, setResumeId] = useState('')
+  const [resumingId, setResumingId] = useState<string | null>(null)
+  const [resumeError, setResumeError] = useState<string | null>(null)
+
+  const isRecoveringPerception = Boolean(pendingPerceptionSession)
+
+  useEffect(() => {
+    if (pendingPerceptionSession && !problem.trim()) {
+      setProblem(pendingPerceptionSession.problem_description)
+    }
+  }, [pendingPerceptionSession, problem])
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl)
+    }
+  }, [previewUrl])
+
+  const handleFileSelection = (file: File | null) => {
+    setError(null)
+    if (!file) return
+
+    const check = validateCircuitImageFile(file)
+    if (!check.valid) {
+      setError(check.error || 'Invalid circuit image.')
+      return
+    }
+
+    if (previewUrl) URL.revokeObjectURL(previewUrl)
+    setSelectedFile(file)
+    setPreviewUrl(URL.createObjectURL(file))
+  }
+
+  const clearSelectedFile = () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl)
+    setSelectedFile(null)
+    setPreviewUrl(null)
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    setDragActive(false)
+    const file = e.dataTransfer.files?.[0] || null
+    handleFileSelection(file)
+  }
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (submitLockRef.current || submitting) return
+    setError(null)
+
+    if (!selectedFile) {
+      setError(
+        isRecoveringPerception
+          ? 'Please select or re-upload your circuit photograph to retry image analysis for this session.'
+          : 'Please select a circuit photograph before starting a diagnostic session.'
+      )
+      return
+    }
+
+    if (pendingPerceptionSession) {
+      submitLockRef.current = true
+      setSubmitting(true)
+      try {
+        const res = await apiClient.retryPerception(
+          pendingPerceptionSession.session_id,
+          selectedFile
+        )
+        onSessionCreated(
+          res,
+          pendingPerceptionSession.problem_description || problem.trim(),
+          selectedFile
+        )
+      } catch (err) {
+        setError(
+          formatApiErrorMessage(
+            err,
+            'Unexpected error while retrying circuit image analysis.'
+          )
+        )
+      } finally {
+        submitLockRef.current = false
+        setSubmitting(false)
+      }
+      return
+    }
+
+    if (!problem.trim()) {
+      setError('Please describe the observed circuit problem or objective.')
+      return
+    }
+    if (specsJson.trim()) {
+      try {
+        const parsed = JSON.parse(specsJson.trim())
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          setError('Optional specifications must be a valid JSON object (e.g. {"vcc_volts": 9}).')
+          return
+        }
+      } catch {
+        setError('Optional specifications contain invalid JSON syntax.')
+        return
+      }
+    }
+
+    submitLockRef.current = true
+    setSubmitting(true)
+    try {
+      const res = await apiClient.createSession({
+        image: selectedFile,
+        problem: problem.trim(),
+        specsJson: specsJson.trim() || undefined,
+      })
+      onSessionCreated(res, problem.trim(), selectedFile)
+    } catch (err) {
+      if (err instanceof ApiError && err.sessionId) {
+        onPendingPerceptionCreated?.(err.sessionId, problem.trim())
+      }
+      setError(
+        formatApiErrorMessage(
+          err,
+          'Unexpected error while creating diagnostic session.'
+        )
+      )
+    } finally {
+      submitLockRef.current = false
+      setSubmitting(false)
+    }
+  }
+
+  const handleResumeSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    const clean = resumeId.trim()
+    if (!clean || resumingId !== null) return
+    await triggerOpenSession(clean)
+  }
+
+  const triggerOpenSession = async (sessionId: string) => {
+    setResumeError(null)
+    setResumingId(sessionId)
+    try {
+      await onOpenSession(sessionId)
+    } catch (err) {
+      setResumeError(formatApiErrorMessage(err, 'Failed to load session.'))
+    } finally {
+      setResumingId(null)
+    }
+  }
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-6">
+      <ChamferPanel
+        label={
+          isRecoveringPerception
+            ? 'RECOVER PENDING SESSION'
+            : 'NEW DIAGNOSTIC SESSION'
+        }
+        accentBorder={isRecoveringPerception ? 'warning' : 'primary'}
+      >
+        <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+          {pendingPerceptionSession && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="border border-warning bg-warning/10 p-3.5 rounded-sm space-y-2 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-warning">
+                  Session Saved — Retry Image Analysis
+                </span>
+                <span className="font-mono text-text break-all">
+                  {pendingPerceptionSession.session_id}
+                </span>
+              </div>
+              <p className="text-text">
+                Your problem description and specifications are preserved under
+                this session ID. Re-upload or keep your circuit photograph and
+                retry without creating a duplicate session.
+              </p>
+              {onClearPendingPerception && (
+                <div>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      setError(null)
+                      onClearPendingPerception()
+                    }}
+                    className="px-2.5 py-1 border border-border text-text-muted hover:text-text hover:bg-surface-raised rounded-sm disabled:opacity-50"
+                  >
+                    Start New Session Instead
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          <div className="space-y-1.5">
+            <label className="block text-sm font-medium text-text">
+              Circuit Photograph
+            </label>
+            <p className="text-xs text-text-muted">
+              Accepted formats: PNG, JPEG, WEBP (max 10 MB). Photographs are validated
+              in-memory and never stored in browser storage.
+            </p>
+
+            {!previewUrl ? (
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragActive(true)
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={handleDrop}
+                className={`border-2 border-dashed rounded-sm p-6 text-center transition-colors ${
+                  dragActive
+                    ? 'border-primary bg-primary/10'
+                    : 'border-border bg-surface-raised/40 hover:border-info'
+                }`}
+              >
+                <svg
+                  viewBox="0 0 120 56"
+                  className="w-28 h-14 mx-auto mb-2 text-text-muted"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <rect
+                    x="4"
+                    y="6"
+                    width="112"
+                    height="44"
+                    rx="2"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeDasharray="4 3"
+                  />
+                  <rect
+                    x="44"
+                    y="16"
+                    width="32"
+                    height="24"
+                    stroke="#38BDF8"
+                    strokeWidth="1.5"
+                  />
+                  <line x1="16" y1="28" x2="44" y2="28" stroke="#4ADE80" strokeWidth="1.5" />
+                  <line x1="76" y1="28" x2="104" y2="28" stroke="#4ADE80" strokeWidth="1.5" />
+                  <circle cx="16" cy="28" r="2.5" fill="#4ADE80" />
+                  <circle cx="104" cy="28" r="2.5" fill="#4ADE80" />
+                </svg>
+                <p className="text-sm font-medium text-text mb-1">
+                  No circuit image selected
+                </p>
+                <p className="text-xs text-text-muted mb-3">
+                  Upload a photograph of your electronic circuit to begin analysis.
+                </p>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono uppercase border border-info text-info hover:bg-info/10 rounded-sm disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  Browse Files
+                </button>
+              </div>
+            ) : (
+              <div className="border border-border bg-surface-raised p-3 rounded-sm space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-mono text-xs text-text truncate">
+                    {selectedFile?.name}{' '}
+                    <span className="text-text-muted">
+                      ({((selectedFile?.size || 0) / 1024).toFixed(1)} KB)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-xs border border-border text-text hover:bg-surface rounded-sm disabled:opacity-50"
+                    >
+                      <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                      Replace
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={clearSelectedFile}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-xs border border-danger text-danger hover:bg-danger/10 rounded-sm disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3 h-3" aria-hidden="true" />
+                      Remove
+                    </button>
+                  </div>
+                </div>
+                <img
+                  src={previewUrl}
+                  alt="Selected circuit preview"
+                  className="max-h-64 w-full object-contain bg-bg border border-border rounded-sm"
+                />
+              </div>
+            )}
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={(e) => handleFileSelection(e.target.files?.[0] || null)}
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="problem-description"
+              className="block text-sm font-medium text-text mb-1"
+            >
+              Observed Problem / Objective
+            </label>
+            <textarea
+              id="problem-description"
+              rows={3}
+              maxLength={2000}
+              value={problem}
+              disabled={submitting || isRecoveringPerception}
+              onChange={(e) => setProblem(e.target.value)}
+              placeholder="e.g. NE555 astable circuit powered at 9V; output LED stays off and does not blink."
+              className="w-full bg-surface-raised border border-border rounded-sm px-3 py-2 text-sm text-text disabled:opacity-70"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="optional-specs"
+              className="block text-sm font-medium text-text mb-1"
+            >
+              Optional Component Specifications (JSON)
+            </label>
+            <textarea
+              id="optional-specs"
+              rows={2}
+              value={specsJson}
+              disabled={submitting || isRecoveringPerception}
+              onChange={(e) => setSpecsJson(e.target.value)}
+              placeholder='e.g. {"vcc_volts": 9.0, "RA": "1 kOhm", "RB": "10 kOhm", "C": "10 uF"}'
+              className="w-full bg-surface-raised border border-border rounded-sm px-3 py-2 font-mono text-xs text-text disabled:opacity-70"
+            />
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="border border-danger bg-danger/10 text-danger p-3 rounded-sm flex items-start gap-2 text-sm"
+            >
+              <AlertCircle
+                className="w-4 h-4 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {submitting ? (
+            <LoadingSkeleton message="Analysing evidence..." />
+          ) : (
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={!selectedFile || submitting}
+                aria-busy={submitting}
+                className="chamfer inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-bg font-semibold text-sm hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {isRecoveringPerception ? 'Retry Image Analysis' : 'Analyse Circuit'}
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </form>
+      </ChamferPanel>
+
+      <div className="space-y-6">
+        <ChamferPanel label="RECENT SESSIONS">
+          <div className="space-y-3">
+            {recentSessions.length === 0 ? (
+              <p className="text-sm text-text-muted">
+                No recent sessions stored in this browser. Start a new diagnostic
+                or open an existing session by ID below.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {recentSessions.map((item) => (
+                  <li key={item.session_id}>
+                    <button
+                      type="button"
+                      disabled={resumingId !== null}
+                      onClick={() => triggerOpenSession(item.session_id)}
+                      className="w-full text-left border border-border bg-surface-raised/50 hover:border-info p-3 rounded-sm space-y-1.5 disabled:opacity-50"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs text-info truncate">
+                          {item.topology}
+                        </span>
+                        <SessionStatusBadge status={item.status} />
+                      </div>
+                      <p className="text-xs text-text line-clamp-2">
+                        {item.problem_description}
+                      </p>
+                      <div className="font-mono text-[11px] text-text-muted truncate">
+                        {item.session_id}
+                      </div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <form
+              onSubmit={handleResumeSubmit}
+              className="pt-3 border-t border-border space-y-2"
+            >
+              <label
+                htmlFor="resume-session-id"
+                className="block text-xs text-text-muted"
+              >
+                Open Session by ID
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="resume-session-id"
+                  type="text"
+                  value={resumeId}
+                  onChange={(e) => setResumeId(e.target.value)}
+                  placeholder="sess_..."
+                  className="flex-1 bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-xs text-text"
+                />
+                <button
+                  type="submit"
+                  disabled={!resumeId.trim() || resumingId !== null}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs border border-border text-text hover:bg-surface-raised rounded-sm disabled:opacity-50"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  Open
+                </button>
+              </div>
+              {resumeError && (
+                <p role="alert" className="text-xs font-mono text-danger">
+                  {resumeError}
+                </p>
+              )}
+            </form>
+          </div>
+        </ChamferPanel>
+      </div>
+    </div>
+  )
+}

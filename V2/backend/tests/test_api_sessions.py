@@ -1,0 +1,624 @@
+import io
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.core.config import Settings
+from app.main import create_app
+from app.models.circuit import CircuitModel, ClaimTag, ComponentSpec
+from app.models.hypothesis import Hypothesis, HypothesisStatus, HypothesisUpdateProposal
+from app.models.perception import CircuitPerceptionResponse, TopologyAssessment
+from app.models.session import TestStep
+from app.services.gemini_service import CircuitPerceptionResult, GeminiServiceError
+from app.services.session_store import InMemorySessionStore
+
+
+def _png_bytes() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (24, 24), color=(15, 80, 40)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _test_settings() -> Settings:
+    return Settings(
+        gemini_api_key="test-key",
+        gemini_model_id="gemini-3.8-flash",
+        gemini_max_output_tokens=2048,
+        gemini_timeout_seconds=15.0,
+        max_image_bytes=1024 * 1024,
+        session_store="memory",
+        firestore_collection="test",
+        session_ttl_seconds=3600,
+        cors_origins=("http://localhost:5173",),
+        enable_api_docs=True,
+        max_problem_length=2000,
+        max_specs_bytes=16384,
+        max_session_doc_bytes=900000,
+    )
+
+
+class _StubGeminiService:
+    def __init__(self, fail: bool = False):
+        self.fail = fail
+        self.call_count = 0
+
+    def perceive_circuit(self, raw_image_bytes: bytes, problem_description: str):
+        self.call_count += 1
+        if self.fail:
+            raise GeminiServiceError("Gemini perception unavailable")
+        model = CircuitModel(
+            topology="NE555 astable",
+            variant="NE555",
+            vcc_volts=9.0,
+            components=[
+                ComponentSpec(name="U1", kind="IC", confidence=0.9, tag=ClaimTag.OBSERVED),
+                ComponentSpec(
+                    name="RA", kind="resistor", value=1.0, unit="kOhm",
+                    tolerance_pct=5.0, confidence=0.8, tag=ClaimTag.OBSERVED
+                ),
+                ComponentSpec(
+                    name="RB", kind="resistor", value=10.0, unit="kOhm",
+                    tolerance_pct=5.0, confidence=0.8, tag=ClaimTag.OBSERVED
+                ),
+                ComponentSpec(
+                    name="C", kind="capacitor", value=10.0, unit="uF",
+                    tolerance_pct=10.0, confidence=0.8, tag=ClaimTag.OBSERVED
+                ),
+            ],
+            missing_info=["Pin 4 connection obscured"],
+            confirmed_by_student=False,
+        )
+        perception = CircuitPerceptionResponse(
+            topology=TopologyAssessment(
+                proposed_type="NE555 astable",
+                confidence=0.8,
+                supporting_evidence="8-pin timer with RC network",
+            ),
+            overall_confidence=0.8,
+            overall_confidence_explanation="Clear layout.",
+        )
+        return CircuitPerceptionResult(
+            perception=perception, circuit_model=model, model_id="gemini-3.8-flash"
+        )
+
+
+class _StubDiagnosticService:
+    def __init__(self, fail_followup: bool = False, unknown_expected: bool = False):
+        self.fail_followup = fail_followup
+        self.unknown_expected = unknown_expected
+
+    def generate_initial_diagnosis(self, *, problem_description: str, confirmed_circuit: CircuitModel):
+        hyps = [
+            Hypothesis(
+                id="H1",
+                title="Pin 4 RESET pulled low",
+                evidence_summary="Pin 4 jumper unclear",
+                tag=ClaimTag.ASSUMED,
+                status=HypothesisStatus.OPEN,
+            )
+        ]
+        if self.unknown_expected:
+            t1 = TestStep(
+                test_id="T1",
+                objective="Check unknown node",
+                instrument="Multimeter",
+                test_point="Node A",
+                procedure=["Probe Node A"],
+                expected_result_text="Unknown",
+                safety="Check polarity.",
+                investigates_hypothesis_ids=["H1"],
+            )
+        else:
+            t1 = TestStep(
+                test_id="T1",
+                objective="Check Pin 4 voltage",
+                instrument="Multimeter",
+                test_point="Pin 4 to GND",
+                procedure=["Probe Pin 4"],
+                expected_result_text="9.0 V",
+                expected_numeric=9.0,
+                expected_unit="V",
+                tolerance_pct=5.0,
+                tolerance_justification="Supply tolerance ±5%",
+                safety="Check polarity.",
+                investigates_hypothesis_ids=["H1"],
+            )
+        return hyps, t1, "Start with T1."
+
+    def generate_followup_diagnosis(self, **kwargs):
+        if self.fail_followup:
+            raise GeminiServiceError("Follow-up AI failed")
+        updates = [
+            HypothesisUpdateProposal(
+                hypothesis_id="H1",
+                proposed_status=HypothesisStatus.ELIMINATED,
+                reason="Pin 4 measured 9.0 V",
+            )
+        ]
+        t2 = TestStep(
+            test_id="T2",
+            objective="Measure output frequency",
+            instrument="Oscilloscope",
+            test_point="Pin 3 to GND",
+            procedure=["Probe Pin 3"],
+            expected_result_text="6.87 Hz",
+            expected_numeric=6.87,
+            expected_unit="Hz",
+            tolerance_pct=15.0,
+            tolerance_justification="RC component tolerance",
+            safety="Use 10x probe.",
+            investigates_hypothesis_ids=["H1"],
+        )
+        return updates, t2, "Proceed to frequency verification."
+
+
+class TestAPISessions(unittest.TestCase):
+    def _make_client(self, *, fail_perc=False, fail_followup=False, unknown_expected=False, max_bytes=1024 * 1024):
+        cfg = _test_settings()
+        cfg = Settings(**{**cfg.__dict__, "max_image_bytes": max_bytes})
+        self._last_store = InMemorySessionStore(ttl_seconds=3600)
+        self._last_gemini = _StubGeminiService(fail=fail_perc)
+        app = create_app(
+            settings=cfg,
+            store=self._last_store,
+            gemini_service=self._last_gemini,
+            diagnostic_service=_StubDiagnosticService(
+                fail_followup=fail_followup, unknown_expected=unknown_expected
+            ),
+        )
+        return TestClient(app)
+
+    def test_health_and_security_headers(self):
+        client = self._make_client()
+        r = client.get("/health")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["status"], "ok")
+        self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
+
+    def test_create_session_validation_and_failures(self):
+        client = self._make_client(max_bytes=50)
+        r_big = client.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Not blinking"},
+        )
+        self.assertEqual(r_big.status_code, 413)
+        self.assertEqual(self._last_gemini.call_count, 0)
+        self.assertEqual(len(self._last_store._items), 0)
+
+        client2 = self._make_client()
+        r_bad_img = client2.post(
+            "/api/sessions",
+            files={"image": ("c.png", b"not-an-image", "image/png")},
+            data={"problem": "Not blinking"},
+        )
+        self.assertEqual(r_bad_img.status_code, 400)
+        self.assertEqual(self._last_gemini.call_count, 0)
+        self.assertEqual(len(self._last_store._items), 0)
+
+        bmp_buf = io.BytesIO()
+        Image.new("RGB", (16, 16), color=(0, 0, 0)).save(bmp_buf, format="BMP")
+        r_bmp = client2.post(
+            "/api/sessions",
+            files={"image": ("c.bmp", bmp_buf.getvalue(), "image/bmp")},
+            data={"problem": "Not blinking"},
+        )
+        self.assertEqual(r_bmp.status_code, 400)
+        self.assertEqual(self._last_gemini.call_count, 0)
+        self.assertEqual(len(self._last_store._items), 0)
+
+        r_empty_prob = client2.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "   "},
+        )
+        self.assertEqual(r_empty_prob.status_code, 400)
+        self.assertEqual(self._last_gemini.call_count, 0)
+        self.assertEqual(len(self._last_store._items), 0)
+
+        client_fail = self._make_client(fail_perc=True)
+        r_fail = client_fail.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Not blinking"},
+        )
+        self.assertEqual(r_fail.status_code, 502)
+        self.assertEqual(self._last_gemini.call_count, 1)
+        # Session and initial AI quota reservation are persisted before provider call
+        self.assertEqual(len(self._last_store._items), 1)
+
+    def test_full_workflow_confirm_observations_and_report(self):
+        client = self._make_client()
+
+        # 1. Create session
+        r_create = client.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "LED not blinking"},
+        )
+        self.assertEqual(r_create.status_code, 201)
+        data = r_create.json()
+        sid = data["session_id"]
+        self.assertTrue(data["confirmation_required"])
+        self.assertFalse(data["circuit_model"]["confirmed_by_student"])
+
+        # Observation before confirmation rejected
+        r_early = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={"test_id": "T1", "measured_value": 9.0, "unit": "V"},
+        )
+        self.assertEqual(r_early.status_code, 409)
+
+        # 2. Confirm circuit (even if client sends confirmed_by_student=False, backend sets True)
+        r_conf = client.post(
+            f"/api/sessions/{sid}/confirm",
+            json={"circuit_model": data["circuit_model"]},
+        )
+        self.assertEqual(r_conf.status_code, 200)
+        self.assertTrue(r_conf.json()["circuit_model"]["confirmed_by_student"])
+        self.assertEqual(r_conf.json()["first_test"]["test_id"], "T1")
+
+        # Re-confirming already confirmed session rejected
+        r_reconf = client.post(
+            f"/api/sessions/{sid}/confirm",
+            json={"circuit_model": data["circuit_model"]},
+        )
+        self.assertEqual(r_reconf.status_code, 409)
+
+        # Unknown test_id rejected
+        r_unk_test = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={"test_id": "T_BAD", "measured_value": 9.0, "unit": "V"},
+        )
+        self.assertEqual(r_unk_test.status_code, 400)
+
+        # 3. Submit T1 observation -> MATCH, Partially verified, T2 issued
+        r_obs1 = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={"test_id": "T1", "measured_value": 9.0, "unit": "V"},
+        )
+        self.assertEqual(r_obs1.status_code, 200)
+        self.assertEqual(r_obs1.json()["verdict"]["verdict"], "MATCH")
+        self.assertEqual(r_obs1.json()["status"], "Partially verified")
+        self.assertEqual(r_obs1.json()["next_test"]["test_id"], "T2")
+
+        # Duplicate / completed test T1 rejected
+        r_dup = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={"test_id": "T1", "measured_value": 9.0, "unit": "V"},
+        )
+        self.assertEqual(r_dup.status_code, 409)
+
+        # Report before resolution has verified=False
+        r_rep_pre = client.get(f"/api/sessions/{sid}/report")
+        self.assertEqual(r_rep_pre.status_code, 200)
+        self.assertFalse(r_rep_pre.json()["verified"])
+
+        # 4. Submit T2 (Hz verification) -> MATCH -> Resolved
+        r_obs2 = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={"test_id": "T2", "measured_value": 6.9, "unit": "Hz"},
+        )
+        self.assertEqual(r_obs2.status_code, 200)
+        self.assertEqual(r_obs2.json()["verdict"]["verdict"], "MATCH")
+        self.assertEqual(r_obs2.json()["status"], "Resolved")
+
+        # No observations after resolution
+        r_after = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={"test_id": "T2", "measured_value": 6.9, "unit": "Hz"},
+        )
+        self.assertEqual(r_after.status_code, 409)
+
+        # GET session & GET report
+        r_get = client.get(f"/api/sessions/{sid}")
+        self.assertEqual(r_get.status_code, 200)
+        self.assertEqual(r_get.json()["status"], "Resolved")
+
+        r_rep = client.get(f"/api/sessions/{sid}/report")
+        self.assertEqual(r_rep.status_code, 200)
+        self.assertTrue(r_rep.json()["verified"])
+        self.assertEqual(r_rep.json()["final_status"], "Resolved")
+
+    def test_measurement_preserved_when_followup_ai_fails_and_inconclusive(self):
+        client = self._make_client(fail_followup=True, unknown_expected=True)
+        r_create = client.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Unknown IC issue"},
+        )
+        sid = r_create.json()["session_id"]
+        client.post(
+            f"/api/sessions/{sid}/confirm",
+            json={"circuit_model": r_create.json()["circuit_model"]},
+        )
+
+        r_obs = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={"test_id": "T1", "measured_value": 3.3, "unit": "V"},
+        )
+        self.assertEqual(r_obs.status_code, 200)
+        body = r_obs.json()
+        self.assertEqual(body["verdict"]["verdict"], "INCONCLUSIVE")
+        self.assertIsNotNone(body["ai_followup_error"])
+
+        # Verify measurement is persisted despite AI follow-up failure
+        r_get = client.get(f"/api/sessions/{sid}")
+        self.assertEqual(len(r_get.json()["observations"]), 1)
+        self.assertEqual(r_get.json()["observations"][0]["verdict"]["verdict"], "INCONCLUSIVE")
+
+    def test_invalid_session_id_returns_404(self):
+        client = self._make_client()
+        self.assertEqual(client.get("/api/sessions/sess_nonexistent").status_code, 404)
+        self.assertEqual(client.get("/api/sessions/sess_nonexistent/report").status_code, 404)
+
+    def test_mismatch_verdict_and_client_cannot_override_expected_values(self):
+        client = self._make_client()
+        r_create = client.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "LED not blinking"},
+        )
+        sid = r_create.json()["session_id"]
+        client.post(
+            f"/api/sessions/{sid}/confirm",
+            json={"circuit_model": r_create.json()["circuit_model"]},
+        )
+
+        # Even if client passes extra expected_value / tolerance_pct fields, server ignores them
+        # and uses backend expected=9.0 V ±5% -> measured 0.2 V is MISMATCH
+        r_obs = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={
+                "test_id": "T1",
+                "measured_value": 0.2,
+                "unit": "V",
+                "expected_value": 0.2,
+                "tolerance_pct": 100.0,
+            },
+        )
+        self.assertEqual(r_obs.status_code, 200)
+        body = r_obs.json()
+        self.assertEqual(body["verdict"]["verdict"], "MISMATCH")
+        self.assertEqual(body["verdict"]["expected_value"], 9.0)
+        self.assertNotEqual(body["status"], "Resolved")
+
+    def test_synthetic_fixture_upload_pipeline(self):
+        fixture_path = Path(__file__).parent / "fixtures" / "synthetic_circuit.png"
+        self.assertTrue(fixture_path.exists())
+        client = self._make_client()
+        r = client.post(
+            "/api/sessions",
+            files={"image": ("synthetic_circuit.png", fixture_path.read_bytes(), "image/png")},
+            data={"problem": "Synthetic fixture upload pipeline test"},
+        )
+        self.assertEqual(r.status_code, 201)
+        body = r.json()
+        self.assertFalse(body["circuit_model"]["confirmed_by_student"])
+        self.assertTrue(body["confirmation_required"])
+
+    def test_static_spa_serving_and_api_404_isolation(self):
+        import tempfile
+        from pathlib import Path as _Path
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = _Path(tmpdir)
+            (root / "index.html").write_text("<html><body>SPA</body></html>", encoding="utf-8")
+            (root / "assets").mkdir()
+            (root / "assets" / "app.js").write_text("console.log('ok');", encoding="utf-8")
+
+            cfg = _test_settings()
+            cfg = Settings(**{**cfg.__dict__, "static_dir": str(root)})
+            app = create_app(
+                settings=cfg,
+                store=InMemorySessionStore(ttl_seconds=3600),
+                gemini_service=_StubGeminiService(),
+                diagnostic_service=_StubDiagnosticService(),
+            )
+            client = TestClient(app)
+
+            self.assertEqual(client.get("/health").status_code, 200)
+            r_root = client.get("/")
+            self.assertEqual(r_root.status_code, 200)
+            self.assertIn("SPA", r_root.text)
+
+            r_spa = client.get("/sessions/sess_12345")
+            self.assertEqual(r_spa.status_code, 200)
+            self.assertIn("SPA", r_spa.text)
+
+            r_js = client.get("/assets/app.js")
+            self.assertEqual(r_js.status_code, 200)
+            self.assertIn("console.log", r_js.text)
+
+            # Missing static asset and unknown API route must return 404, not index.html
+            self.assertEqual(client.get("/assets/missing.js").status_code, 404)
+            self.assertEqual(client.get("/api/nonexistent").status_code, 404)
+
+
+class TestSessionRecovery(unittest.TestCase):
+    def test_confirm_recovery_after_503_reuses_saved_circuit_and_blocks_after_completion(self):
+        import json
+        from app.services.ai_usage import AIProviderUnavailableError
+
+        class _FlakyDiagStub(_StubDiagnosticService):
+            def __init__(self):
+                super().__init__()
+                self.calls = 0
+                self.seen_vcc = []
+
+            def generate_initial_diagnosis(self, *, problem_description: str, confirmed_circuit: CircuitModel):
+                self.calls += 1
+                self.seen_vcc.append(confirmed_circuit.vcc_volts)
+                if self.calls == 1:
+                    raise AIProviderUnavailableError("Gemini 503")
+                return super().generate_initial_diagnosis(
+                    problem_description=problem_description,
+                    confirmed_circuit=confirmed_circuit,
+                )
+
+        store = InMemorySessionStore(ttl_seconds=3600)
+        diag = _FlakyDiagStub()
+        app = create_app(
+            settings=_test_settings(),
+            store=store,
+            gemini_service=_StubGeminiService(),
+            diagnostic_service=diag,
+        )
+        client = TestClient(app)
+
+        r_create = client.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "LED does not blink"},
+        )
+        self.assertEqual(r_create.status_code, 201)
+        sid = r_create.json()["session_id"]
+        circuit_payload = r_create.json()["circuit_model"]
+
+        # 1st confirm fails with 503; confirmed_circuit must remain persisted
+        r_c1 = client.post(f"/api/sessions/{sid}/confirm", json={"circuit_model": circuit_payload})
+        self.assertEqual(r_c1.status_code, 503)
+        saved = store.get(sid)
+        self.assertIsNotNone(saved.confirmed_circuit)
+        self.assertEqual(saved.confirmed_circuit.vcc_volts, 9.0)
+        self.assertEqual(saved.initial_diagnosis_state, "failed")
+        self.assertEqual(saved.ai_request_count, 2)
+
+        # 2nd confirm with different vcc_volts must reuse the saved 9.0V circuit
+        modified_payload = json.loads(json.dumps(circuit_payload))
+        modified_payload["vcc_volts"] = 5.0
+        r_c2 = client.post(f"/api/sessions/{sid}/confirm", json={"circuit_model": modified_payload})
+        self.assertEqual(r_c2.status_code, 200)
+        body2 = r_c2.json()
+        self.assertEqual(len(body2["hypotheses"]), 1)
+        self.assertEqual(body2["first_test"]["test_id"], "T1")
+        self.assertEqual(diag.seen_vcc, [9.0, 9.0])
+
+        saved2 = store.get(sid)
+        self.assertEqual(saved2.initial_diagnosis_state, "completed")
+        self.assertEqual(saved2.ai_request_count, 3)
+
+        # 3rd confirm after completion must return 409
+        r_c3 = client.post(f"/api/sessions/{sid}/confirm", json={"circuit_model": circuit_payload})
+        self.assertEqual(r_c3.status_code, 409)
+
+    def test_initial_perception_recovery_after_503(self):
+        from app.services.ai_usage import AIProviderUnavailableError
+
+        class _FlakyGeminiStub(_StubGeminiService):
+            def __init__(self):
+                super().__init__()
+                self.seen_problems = []
+
+            def perceive_circuit(self, raw_image_bytes: bytes, problem_description: str):
+                self.seen_problems.append(problem_description)
+                if self.call_count == 0:
+                    self.call_count += 1
+                    raise AIProviderUnavailableError("Gemini 503")
+                return super().perceive_circuit(raw_image_bytes, problem_description)
+
+        store = InMemorySessionStore(ttl_seconds=3600)
+        gem = _FlakyGeminiStub()
+        app = create_app(
+            settings=_test_settings(),
+            store=store,
+            gemini_service=gem,
+            diagnostic_service=_StubDiagnosticService(),
+        )
+        client = TestClient(app)
+
+        # 1st create_session fails with 503 and exposes session_id safely
+        r1 = client.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Output stuck low", "specs": '{"vcc_volts": 9.0}'},
+        )
+        self.assertEqual(r1.status_code, 503)
+        body1 = r1.json()
+        self.assertEqual(body1["error"], "HTTP_503")
+        sid = body1.get("session_id")
+        self.assertIsNotNone(sid)
+        self.assertNotIn("test-key", str(body1))
+
+        # Session can be fetched via GET
+        r_get = client.get(f"/api/sessions/{sid}")
+        self.assertEqual(r_get.status_code, 200)
+        self.assertEqual(len(store._items), 1)
+        self.assertEqual(store.get(sid).perception_state, "failed")
+
+        # Retry perception updates the same session without creating a duplicate
+        r_retry = client.post(
+            f"/api/sessions/{sid}/retry-perception",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+        )
+        self.assertEqual(r_retry.status_code, 200)
+        retry_body = r_retry.json()
+        self.assertEqual(retry_body["session_id"], sid)
+        self.assertEqual(len(store._items), 1)
+        self.assertEqual(gem.seen_problems[0], gem.seen_problems[1])
+        self.assertIn("Output stuck low", gem.seen_problems[0])
+        self.assertIn("9.0", gem.seen_problems[0])
+        self.assertEqual(store.get(sid).perception_state, "completed")
+        self.assertEqual(store.get(sid).ai_request_count, 2)
+
+        # Retrying again once perception is completed returns 409
+        r_retry2 = client.post(
+            f"/api/sessions/{sid}/retry-perception",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+        )
+        self.assertEqual(r_retry2.status_code, 409)
+
+    def test_blocking_provider_does_not_block_health_on_event_loop(self):
+        import asyncio
+        import time
+        import httpx
+
+        class _SlowGeminiStub(_StubGeminiService):
+            def perceive_circuit(self, raw_image_bytes: bytes, problem_description: str):
+                time.sleep(0.45)
+                return super().perceive_circuit(raw_image_bytes, problem_description)
+
+        app = create_app(
+            settings=_test_settings(),
+            store=InMemorySessionStore(ttl_seconds=3600),
+            gemini_service=_SlowGeminiStub(),
+            diagnostic_service=_StubDiagnosticService(),
+        )
+
+        async def _run():
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+                t0 = time.perf_counter()
+
+                async def _post():
+                    return await ac.post(
+                        "/api/sessions",
+                        files={"image": ("c.png", _png_bytes(), "image/png")},
+                        data={"problem": "Slow test"},
+                    )
+
+                async def _health_after_delay():
+                    await asyncio.sleep(0.05)
+                    h_t0 = time.perf_counter()
+                    resp = await ac.get("/health")
+                    return resp, time.perf_counter() - h_t0
+
+                post_resp, (health_resp, health_elapsed) = await asyncio.gather(
+                    _post(), _health_after_delay()
+                )
+                total_elapsed = time.perf_counter() - t0
+                return post_resp, health_resp, health_elapsed, total_elapsed
+
+        post_resp, health_resp, health_elapsed, total_elapsed = asyncio.run(_run())
+        self.assertEqual(post_resp.status_code, 201)
+        self.assertEqual(health_resp.status_code, 200)
+        self.assertGreaterEqual(total_elapsed, 0.4)
+        self.assertLess(health_elapsed, 0.25)
+
+
+
+if __name__ == "__main__":
+    unittest.main()

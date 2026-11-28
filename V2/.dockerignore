@@ -1,0 +1,26 @@
+# Environment & secrets (never bake into image)
+.env
+.env.*
+!.env.example
+
+# Version control & caches
+.git
+.gitignore
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+.mypy_cache
+
+# Local virtual environments & node caches
+venv
+.venv
+**/node_modules
+.npm-cache
+frontend/dist
+frontend/tsconfig.tsbuildinfo
+
+# Backend tests & synthetic fixtures
+backend/tests
+
+# Documentation & local artifacts
+*.md

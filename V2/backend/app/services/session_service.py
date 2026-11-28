@@ -1,0 +1,497 @@
+import json
+from typing import Optional
+
+from app.core.config import Settings
+from app.models.api import (
+    ConfirmSessionResponse,
+    CreateSessionResponse,
+    ObservationRequest,
+    ObservationResponse,
+    ReportMeasurementEntry,
+    SessionDetailResponse,
+    SessionReportResponse,
+)
+from app.models.circuit import CircuitModel, ClaimTag
+from app.models.hypothesis import HypothesisStatus
+from app.models.observation import MeasurementInput, VerdictType
+from app.models.session import (
+    DiagnosticLogEntry,
+    DiagnosticSession,
+    SessionStatus,
+    TestStep,
+    WorkflowStep,
+)
+from app.services.analyser import compare_measurement
+from app.services.ai_usage import (
+    AIProviderUnavailableError,
+    AIQuotaExceededError,
+    AIRateLimitError,
+    AIUsageTracker,
+)
+from app.services.diagnostic_service import (
+    DiagnosticService,
+    DiagnosticValidationError,
+)
+from app.services.gemini_service import (
+    GeminiService,
+    GeminiServiceError,
+)
+from app.services.image_service import preprocess_circuit_image
+from app.services.session_store import SessionStore, generate_session_id
+from app.services.state_machine import (
+    StateTransitionError,
+    append_diagnostic_log,
+    apply_hypothesis_proposals,
+    confirm_circuit_model,
+    issue_test_step,
+    record_observation_and_evaluate,
+    register_initial_hypotheses,
+)
+
+
+class BadRequestError(ValueError):
+    """Raised when client input fails validation."""
+
+
+class ConflictError(RuntimeError):
+    """Raised on invalid state for an operation (e.g., already confirmed/resolved)."""
+
+
+class RecoverablePerceptionError(GeminiServiceError):
+    """Raised when initial perception fails after session & quota persistence."""
+
+    def __init__(self, *, session_id: str, cause: Exception) -> None:
+        super().__init__(str(cause))
+        self.session_id = session_id
+        self.cause = cause
+
+
+class SessionService:
+    """Application-layer orchestration across perception, state machine, analyser, and store."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        store: SessionStore,
+        gemini_service: GeminiService,
+        diagnostic_service: DiagnosticService,
+        usage_tracker: Optional[AIUsageTracker] = None,
+    ) -> None:
+        self._settings = settings
+        self._store = store
+        self._gemini = gemini_service
+        self._diagnostic = diagnostic_service
+        self._usage_tracker = usage_tracker or AIUsageTracker(
+            max_daily_requests=settings.max_daily_ai_requests
+        )
+
+    def _reserve_session_ai_quota(
+        self,
+        session: DiagnosticSession,
+        *,
+        is_followup: bool,
+    ) -> DiagnosticSession:
+        """Check and persist session AI quota consumption before invoking any provider."""
+        if session.ai_request_count >= self._settings.max_ai_requests_per_session:
+            raise AIQuotaExceededError(
+                f"Session AI request limit ({self._settings.max_ai_requests_per_session}) reached."
+            )
+        if is_followup and (
+            session.ai_followup_count >= self._settings.max_followup_ai_requests_per_session
+        ):
+            raise AIQuotaExceededError(
+                "Session follow-up AI request limit "
+                f"({self._settings.max_followup_ai_requests_per_session}) reached."
+            )
+
+        session.ai_request_count += 1
+        if is_followup:
+            session.ai_followup_count += 1
+        return self._store.update(session, expected_version=session.version)
+
+    def create_session(
+        self,
+        *,
+        raw_image_bytes: bytes,
+        problem: str,
+        specs_raw: Optional[str] = None,
+    ) -> CreateSessionResponse:
+        clean_problem = (problem or "").strip()
+        if not clean_problem:
+            raise BadRequestError("Problem description is required.")
+        if len(clean_problem) > self._settings.max_problem_length:
+            raise BadRequestError(
+                f"Problem description exceeds {self._settings.max_problem_length} characters."
+            )
+
+        parsed_specs: Optional[dict] = None
+        if specs_raw is not None and specs_raw.strip():
+            if len(specs_raw.encode("utf-8")) > self._settings.max_specs_bytes:
+                raise BadRequestError("Optional specs payload exceeds maximum size.")
+            try:
+                loaded = json.loads(specs_raw)
+            except json.JSONDecodeError as exc:
+                raise BadRequestError(f"Invalid JSON in specs: {exc}") from exc
+            if not isinstance(loaded, dict):
+                raise BadRequestError("Specs must be a JSON object.")
+            parsed_specs = loaded
+
+        preprocessed = preprocess_circuit_image(
+            raw_image_bytes,
+            max_bytes=self._settings.max_image_bytes,
+        )
+
+        if self._settings.max_ai_requests_per_session < 1:
+            raise AIQuotaExceededError(
+                f"Session AI request limit ({self._settings.max_ai_requests_per_session}) reached."
+            )
+
+        # Persist initial session & quota reservation before calling external AI provider
+        pending_circuit = CircuitModel(
+            topology="Pending perception",
+            variant="Unknown",
+            confirmed_by_student=False,
+        )
+        specs_serialized = json.dumps(parsed_specs) if parsed_specs is not None else None
+        session = DiagnosticSession(
+            session_id=generate_session_id(),
+            problem_description=clean_problem,
+            status=SessionStatus.INVESTIGATING,
+            step=WorkflowStep.OBSERVE,
+            detected_circuit=pending_circuit,
+            confirmed_circuit=None,
+            specs_json=specs_serialized,
+            perception_state="pending",
+            initial_diagnosis_state="pending",
+            ai_request_count=1,
+            diagnostic_log=[
+                DiagnosticLogEntry(
+                    step=WorkflowStep.OBSERVE,
+                    message="Session created; AI perception quota reserved.",
+                    tag=ClaimTag.ASSUMED,
+                )
+            ],
+        )
+        stored = self._store.create(session)
+
+        return self._run_perception_and_update(
+            stored=stored,
+            preprocessed_bytes=preprocessed.data,
+            specs_serialized=specs_serialized,
+        )
+
+    def _run_perception_and_update(
+        self,
+        *,
+        stored: DiagnosticSession,
+        preprocessed_bytes: bytes,
+        specs_serialized: Optional[str],
+    ) -> CreateSessionResponse:
+        perception_problem = stored.problem_description
+        if specs_serialized is not None:
+            perception_problem += f"\nStudent-supplied specs JSON: {specs_serialized}"
+
+        try:
+            result = self._gemini.perceive_circuit(preprocessed_bytes, perception_problem)
+        except (AIProviderUnavailableError, AIRateLimitError, GeminiServiceError) as exc:
+            stored.perception_state = "failed"
+            self._store.update(stored, expected_version=stored.version)
+            raise RecoverablePerceptionError(session_id=stored.session_id, cause=exc) from exc
+
+        # Enforce unconfirmed initial state regardless of anything else
+        detected = result.circuit_model.model_copy(update={"confirmed_by_student": False})
+        stored.detected_circuit = detected
+        stored.perception_state = "completed"
+        stored.diagnostic_log.append(
+            DiagnosticLogEntry(
+                step=WorkflowStep.OBSERVE,
+                message=(
+                    f"Circuit perception complete ({detected.topology}); "
+                    "awaiting student confirmation."
+                ),
+                tag=ClaimTag.ASSUMED,
+            )
+        )
+        stored = self._store.update(stored, expected_version=stored.version)
+
+        return CreateSessionResponse(
+            session_id=stored.session_id,
+            status=stored.status,
+            workflow_step=stored.step,
+            circuit_model=stored.detected_circuit,
+            missing_information=stored.detected_circuit.missing_info,
+            confirmation_required=True,
+        )
+
+    def retry_perception(
+        self,
+        *,
+        session_id: str,
+        raw_image_bytes: bytes,
+    ) -> CreateSessionResponse:
+        """Retry initial perception on an existing pending/failed session without creating a duplicate."""
+        session = self._store.get(session_id)
+        if session.status == SessionStatus.RESOLVED:
+            raise ConflictError("Session is already Resolved.")
+        if session.confirmed_circuit is not None or session.perception_state == "completed":
+            raise ConflictError("Session is not awaiting initial perception.")
+
+        preprocessed = preprocess_circuit_image(
+            raw_image_bytes,
+            max_bytes=self._settings.max_image_bytes,
+        )
+        session = self._reserve_session_ai_quota(session, is_followup=False)
+        return self._run_perception_and_update(
+            stored=session,
+            preprocessed_bytes=preprocessed.data,
+            specs_serialized=session.specs_json,
+        )
+
+    def confirm_session(
+        self,
+        *,
+        session_id: str,
+        client_circuit_model: CircuitModel,
+    ) -> ConfirmSessionResponse:
+        session = self._store.get(session_id)
+        if session.status == SessionStatus.RESOLVED:
+            raise ConflictError("Session is already Resolved.")
+
+        if session.confirmed_circuit is not None:
+            if (
+                session.initial_diagnosis_state == "completed"
+                or session.hypotheses
+                or session.tests
+            ):
+                raise ConflictError("Session circuit model has already been confirmed.")
+            # Recovery path: reuse the previously saved confirmed_circuit
+        else:
+            confirm_circuit_model(session, client_circuit_model)
+            # Persist student confirmation before reserving AI quota
+            session = self._store.update(session, expected_version=session.version)
+
+        # Persist session quota reservation before invoking external AI provider
+        session = self._reserve_session_ai_quota(session, is_followup=False)
+
+        assert session.confirmed_circuit is not None
+        try:
+            hypotheses, first_test, notes = self._diagnostic.generate_initial_diagnosis(
+                problem_description=session.problem_description,
+                confirmed_circuit=session.confirmed_circuit,
+            )
+        except (
+            AIProviderUnavailableError,
+            AIRateLimitError,
+            GeminiServiceError,
+            DiagnosticValidationError,
+        ):
+            session.initial_diagnosis_state = "failed"
+            self._store.update(session, expected_version=session.version)
+            raise
+
+        register_initial_hypotheses(session, hypotheses)
+        issue_test_step(session, first_test)
+        session.initial_diagnosis_state = "completed"
+        append_diagnostic_log(
+            session,
+            WorkflowStep.INVESTIGATE,
+            f"Initial diagnostic plan: {notes}",
+            tag=ClaimTag.ASSUMED,
+        )
+        session = self._store.update(session, expected_version=session.version)
+
+        return ConfirmSessionResponse(
+            session_id=session.session_id,
+            status=session.status,
+            workflow_step=session.step,
+            circuit_model=session.confirmed_circuit,
+            hypotheses=session.hypotheses,
+            first_test=first_test,
+        )
+
+    def submit_observation(
+        self,
+        *,
+        session_id: str,
+        req: ObservationRequest,
+    ) -> ObservationResponse:
+        session = self._store.get(session_id)
+        if session.confirmed_circuit is None or not session.confirmed_circuit.confirmed_by_student:
+            raise ConflictError(
+                "Circuit model must be confirmed before submitting measurements."
+            )
+        if session.status == SessionStatus.RESOLVED:
+            raise ConflictError("Session is already Resolved and cannot accept observations.")
+
+        matching_test = next(
+            (t for t in session.tests if t.test_id == req.test_id), None
+        )
+        if matching_test is None:
+            raise BadRequestError(f"Unknown test_id '{req.test_id}' for this session.")
+        if matching_test.completed:
+            raise ConflictError(f"Test '{req.test_id}' has already been completed.")
+
+        # Derive expected value & tolerance strictly from trusted backend test/reference data
+        verdict = compare_measurement(
+            expected_value=matching_test.expected_numeric,
+            expected_unit=matching_test.expected_unit,
+            measured_value=req.measured_value,
+            measured_unit=req.unit.value,
+            expected_min=matching_test.expected_min,
+            expected_max=matching_test.expected_max,
+            tolerance_pct=matching_test.tolerance_pct,
+            instrument_accuracy_pct=req.instrument_accuracy_pct,
+            instrument_full_scale=req.instrument_full_scale,
+            instrument_resolution=req.instrument_resolution,
+            tolerance_justification=matching_test.tolerance_justification,
+        )
+
+        measurement = MeasurementInput(
+            test_id=req.test_id,
+            target_quantity=matching_test.objective,
+            value=req.measured_value,
+            unit=req.unit,
+            instrument=req.instrument or matching_test.instrument,
+            instrument_accuracy_pct=req.instrument_accuracy_pct,
+            instrument_full_scale=req.instrument_full_scale,
+            instrument_resolution=req.instrument_resolution,
+            notes=req.notes,
+        )
+
+        # Resolve only on deterministic MATCH for a verification test (e.g. frequency or final check)
+        is_verification_match = (
+            verdict.verdict == VerdictType.MATCH
+            and matching_test.expected_unit == "Hz"
+        )
+        record_observation_and_evaluate(
+            session,
+            measurement,
+            verdict,
+            mark_resolved_if_match=is_verification_match,
+        )
+        # Persist deterministic measurement & verdict immediately so AI failures never lose data
+        session = self._store.update(session, expected_version=session.version)
+
+        next_test: Optional[TestStep] = None
+        ai_followup_error: Optional[str] = None
+
+        if session.status != SessionStatus.RESOLVED:
+            try:
+                # Persist session quota reservation before invoking external AI provider
+                session = self._reserve_session_ai_quota(session, is_followup=True)
+
+                proposals, proposed_next, notes = self._diagnostic.generate_followup_diagnosis(
+                    problem_description=session.problem_description,
+                    confirmed_circuit=session.confirmed_circuit,
+                    hypotheses=session.hypotheses,
+                    existing_tests=session.tests,
+                    latest_measurement=measurement,
+                    latest_verdict=verdict,
+                )
+                apply_hypothesis_proposals(session, proposals, verdict=verdict)
+                if proposed_next is not None:
+                    issue_test_step(
+                        session,
+                        proposed_next,
+                        allow_repeat=bool(proposed_next.repeat_reason),
+                    )
+                    next_test = proposed_next
+                append_diagnostic_log(
+                    session,
+                    WorkflowStep.ADAPT,
+                    f"Follow-up reasoning: {notes}",
+                    tag=ClaimTag.ASSUMED,
+                )
+                session = self._store.update(session, expected_version=session.version)
+            except (
+                AIProviderUnavailableError,
+                AIQuotaExceededError,
+                AIRateLimitError,
+                GeminiServiceError,
+                DiagnosticValidationError,
+                StateTransitionError,
+            ) as exc:
+                ai_followup_error = (
+                    f"Measurement and verdict were saved, but follow-up reasoning failed: {exc}"
+                )
+
+        latest_obs = session.observations[-1]
+        return ObservationResponse(
+            session_id=session.session_id,
+            status=session.status,
+            workflow_step=session.step,
+            observation=latest_obs,
+            verdict=verdict,
+            hypotheses=session.hypotheses,
+            next_test=next_test,
+            ai_followup_error=ai_followup_error,
+        )
+
+    def get_session(self, session_id: str) -> SessionDetailResponse:
+        session = self._store.get(session_id)
+        active_circuit = session.confirmed_circuit or session.detected_circuit
+        return SessionDetailResponse(
+            session_id=session.session_id,
+            problem_description=session.problem_description,
+            status=session.status,
+            workflow_step=session.step,
+            detected_circuit=session.detected_circuit,
+            confirmed_circuit=session.confirmed_circuit,
+            hypotheses=session.hypotheses,
+            tests=session.tests,
+            observations=session.observations,
+            evidence_log=session.diagnostic_log,
+            missing_information=active_circuit.missing_info,
+            created_at=session.created_at,
+            updated_at=session.updated_at,
+        )
+
+    def get_report(self, session_id: str) -> SessionReportResponse:
+        session = self._store.get(session_id)
+        active_circuit = session.confirmed_circuit or session.detected_circuit
+
+        measurements = [
+            ReportMeasurementEntry(
+                test_id=obs.measurement.test_id,
+                target_quantity=obs.measurement.target_quantity,
+                expected_value=obs.verdict.expected_value,
+                expected_unit=obs.verdict.expected_unit,
+                measured_value=obs.verdict.measured_value,
+                measured_unit=obs.verdict.measured_unit,
+                tolerance_abs=obs.verdict.tolerance_abs,
+                tolerance_pct=obs.verdict.tolerance_pct,
+                tolerance_justification=obs.verdict.tolerance_justification,
+                verdict=obs.verdict.verdict.value,
+                reasoning=obs.verdict.reasoning,
+                recorded_at=obs.recorded_at,
+            )
+            for obs in session.observations
+        ]
+
+        unresolved_issues = [
+            f"{h.id}: {h.title} ({h.status.value})"
+            for h in session.hypotheses
+            if h.status in (HypothesisStatus.OPEN, HypothesisStatus.SUPPORTED)
+        ]
+
+        return SessionReportResponse(
+            session_id=session.session_id,
+            created_at=session.created_at,
+            updated_at=session.updated_at,
+            problem_description=session.problem_description,
+            confirmed_circuit=session.confirmed_circuit,
+            components=active_circuit.components,
+            connections=active_circuit.connections,
+            hypothesis_history=session.hypotheses,
+            tests_performed=session.tests,
+            measurements=measurements,
+            unresolved_issues=unresolved_issues,
+            missing_information=active_circuit.missing_info,
+            final_status=session.status,
+            verified=(
+                session.status == SessionStatus.RESOLVED
+                and session.resolved_by_verdict_id is not None
+            ),
+            resolved_by_verdict_id=session.resolved_by_verdict_id,
+        )
