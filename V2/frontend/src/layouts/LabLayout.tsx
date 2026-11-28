@@ -46,17 +46,17 @@ export function LabLayout({
             </div>
           </div>
 
-          <nav aria-label="Primary navigation" className="flex items-center gap-2">
+          <nav aria-label="Primary navigation" className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => onNavigate('dashboard')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border rounded-sm ${
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1.5 text-xs sm:px-3 sm:text-sm border rounded-sm ${
                 currentView === 'dashboard'
                   ? 'border-primary bg-primary/10 text-primary'
                   : 'border-border text-text-muted hover:text-text hover:bg-surface-raised'
               }`}
             >
-              <Home className="w-4 h-4" aria-hidden="true" />
+              <Home className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
               Dashboard
             </button>
 
@@ -64,7 +64,7 @@ export function LabLayout({
               <button
                 type="button"
                 onClick={() => onNavigate('confirm')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border rounded-sm ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1.5 text-xs sm:px-3 sm:text-sm border rounded-sm ${
                   currentView === 'confirm'
                     ? 'border-warning bg-warning/10 text-warning'
                     : 'border-border text-text-muted hover:text-text hover:bg-surface-raised'
@@ -78,13 +78,13 @@ export function LabLayout({
               <button
                 type="button"
                 onClick={() => onNavigate('lab')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border rounded-sm ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1.5 text-xs sm:px-3 sm:text-sm border rounded-sm ${
                   currentView === 'lab'
                     ? 'border-info bg-info/10 text-info'
                     : 'border-border text-text-muted hover:text-text hover:bg-surface-raised'
                 }`}
               >
-                <Microscope className="w-4 h-4" aria-hidden="true" />
+                <Microscope className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
                 Diagnostic Lab
               </button>
             )}
@@ -93,13 +93,13 @@ export function LabLayout({
               <button
                 type="button"
                 onClick={() => onNavigate('report')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border rounded-sm ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1.5 text-xs sm:px-3 sm:text-sm border rounded-sm ${
                   currentView === 'report'
                     ? 'border-primary bg-primary/10 text-primary'
                     : 'border-border text-text-muted hover:text-text hover:bg-surface-raised'
                 }`}
               >
-                <FileText className="w-4 h-4" aria-hidden="true" />
+                <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
                 Report
               </button>
             )}

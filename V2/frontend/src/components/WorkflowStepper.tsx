@@ -13,8 +13,8 @@ export function WorkflowStepper({ current }: { current: WorkflowStep }) {
   const currentIdx = STEPS.indexOf(current)
 
   return (
-    <nav aria-label="Diagnostic workflow steps" className="w-full overflow-x-auto">
-      <ol className="flex items-center gap-1.5 min-w-max">
+    <nav aria-label="Diagnostic workflow steps" className="w-full sm:overflow-x-auto">
+      <ol className="grid grid-cols-2 gap-1.5 sm:flex sm:items-center sm:gap-1.5 sm:min-w-max">
         {STEPS.map((step, idx) => {
           const isCurrent = step === current
           const isDone = idx < currentIdx
@@ -22,7 +22,7 @@ export function WorkflowStepper({ current }: { current: WorkflowStep }) {
             <li key={step} className="flex items-center gap-1.5">
               <div
                 aria-current={isCurrent ? 'step' : undefined}
-                className={`px-2.5 py-1 border font-display text-xs uppercase tracking-wide rounded-sm transition-colors ${
+                className={`w-full sm:w-auto px-2 py-1 sm:px-2.5 border font-display text-xs uppercase tracking-wide rounded-sm transition-colors whitespace-nowrap ${
                   isCurrent
                     ? 'border-primary bg-primary/15 text-primary'
                     : isDone
@@ -36,7 +36,7 @@ export function WorkflowStepper({ current }: { current: WorkflowStep }) {
                 {step}
               </div>
               {idx < STEPS.length - 1 && (
-                <span className="text-border font-mono text-xs" aria-hidden="true">
+                <span className="hidden sm:inline text-border font-mono text-xs" aria-hidden="true">
                   /
                 </span>
               )}
