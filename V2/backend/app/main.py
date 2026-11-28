@@ -12,6 +12,8 @@ from app.services.ai_usage import create_usage_tracker
 from app.services.diagnostic_service import DiagnosticService
 from app.services.gemini_service import GeminiService
 from app.services.groq_service import GroqService
+from app.services.iap_auth import IAPAuthenticator
+from app.services.rate_limit import RateLimiter, create_rate_limiter
 from app.services.session_service import SessionService
 from app.services.session_store import SessionStore, create_session_store
 
@@ -22,6 +24,9 @@ def create_app(
     store: Optional[SessionStore] = None,
     gemini_service: Optional[Any] = None,
     diagnostic_service: Optional[DiagnosticService] = None,
+    iap_authenticator: Optional[IAPAuthenticator] = None,
+    rate_limiter: Optional[RateLimiter] = None,
+    usage_tracker: Optional[Any] = None,
 ) -> FastAPI:
     """Create and configure the Circuit Doc FastAPI application."""
     cfg = settings or get_settings()
@@ -30,16 +35,25 @@ def create_app(
             f"Unsupported AI_PROVIDER '{cfg.ai_provider}'. "
             f"Expected one of: {', '.join(SUPPORTED_AI_PROVIDERS)}."
         )
+    if cfg.iap_auth_required:
+        if cfg.session_store != "firestore":
+            raise ValueError(
+                "IAP_AUTH_REQUIRED=true requires SESSION_STORE='firestore'."
+            )
+        if not cfg.rate_limit_enabled:
+            raise ValueError(
+                "IAP_AUTH_REQUIRED=true requires RATE_LIMIT_ENABLED=true."
+            )
     resolved_store = store or create_session_store(cfg)
-    usage_tracker = create_usage_tracker(cfg, store=resolved_store)
+    resolved_usage_tracker = usage_tracker or create_usage_tracker(cfg, store=resolved_store)
     if gemini_service is not None:
         resolved_perception = gemini_service
     elif cfg.ai_provider == "groq":
-        resolved_perception = GroqService(settings=cfg, usage_tracker=usage_tracker)
+        resolved_perception = GroqService(settings=cfg, usage_tracker=resolved_usage_tracker)
     else:
-        resolved_perception = GeminiService(settings=cfg, usage_tracker=usage_tracker)
+        resolved_perception = GeminiService(settings=cfg, usage_tracker=resolved_usage_tracker)
     resolved_diag = diagnostic_service or DiagnosticService(
-        settings=cfg, usage_tracker=usage_tracker
+        settings=cfg, usage_tracker=resolved_usage_tracker
     )
 
     app = FastAPI(
@@ -52,13 +66,15 @@ def create_app(
 
     app.state.settings = cfg
     app.state.session_store = resolved_store
-    app.state.usage_tracker = usage_tracker
+    app.state.usage_tracker = resolved_usage_tracker
+    app.state.iap_authenticator = iap_authenticator or IAPAuthenticator(cfg)
+    app.state.rate_limiter = rate_limiter or create_rate_limiter(cfg, store=resolved_store)
     app.state.session_service = SessionService(
         settings=cfg,
         store=resolved_store,
         gemini_service=resolved_perception,
         diagnostic_service=resolved_diag,
-        usage_tracker=usage_tracker,
+        usage_tracker=resolved_usage_tracker,
     )
 
     app.add_middleware(

@@ -42,15 +42,25 @@ Then open `http://127.0.0.1:8080/` and verify `http://127.0.0.1:8080/health`.
 | `MAX_AI_OUTPUT_TOKENS` | `2048` | Max output tokens per AI call |
 | `MAX_AI_REQUESTS_PER_SESSION` | `5` | Max AI calls per diagnostic session (free-tier safety cap) |
 | `MAX_FOLLOWUP_AI_REQUESTS_PER_SESSION` | `3` | Max follow-up AI reasoning calls per session |
-| `MAX_DAILY_AI_REQUESTS` | `30` | Daily application-level AI request budget |
-| `MAX_AI_RETRIES` | `1` | Bounded retry count on HTTP 429 (`Retry-After` capped) |
+| `MAX_DAILY_AI_REQUESTS` | `30` | Global daily application-level AI request budget |
+| `MAX_USER_DAILY_AI_REQUESTS` | `10` | Per-authenticated-user daily AI request budget (UTC day) |
+| `MAX_AI_RETRIES` | `1` | Bounded retry count on HTTP 429/503 (`Retry-After` capped) |
 | `GEMINI_TIMEOUT_SECONDS` | `30.0` | HTTP timeout for AI requests |
 | `SESSION_STORE` | `memory` | `memory` (local single-instance) or `firestore` (Cloud Run multi-instance) |
-| `FIRESTORE_COLLECTION` | `circuit_doc_sessions` | Firestore collection name |
+| `FIRESTORE_COLLECTION` | `circuit_doc_sessions` | Firestore session collection name |
+| `AI_USAGE_COLLECTION` | `ai_usage_daily` | Firestore collection for global + per-user daily AI quota |
+| `AI_RATE_LIMIT_COLLECTION` | `ai_rate_limits` | Firestore collection for per-user endpoint rate limits |
 | `SESSION_TTL_SECONDS` | `86400` | Session TTL in seconds (also written as `expires_at` for Firestore TTL) |
+| `IAP_AUTH_REQUIRED` | `false` | Require verified `X-Goog-IAP-JWT-Assertion` ES256 JWT on `/api/sessions*` |
+| `IAP_JWT_AUDIENCE` | *(unset)* | Expected IAP audience (`/projects/PROJECT_NUMBER/locations/REGION/services/SERVICE_NAME`) |
+| `RATE_LIMIT_ENABLED` | `true` | Enable per-user rate limiting on expensive AI endpoints |
+| `RATE_LIMIT_WINDOW_SECONDS` | `60` | Fixed rate-limit window duration in seconds |
+| `RATE_LIMIT_MAX_REQUESTS` | `10` | Max expensive AI endpoint calls per user per window |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed CORS origins (restrict in production) |
 | `ENABLE_API_DOCS` | `true` (`false` in Dockerfile) | Controls `/docs`, `/redoc`, `/openapi.json` |
 | `MAX_IMAGE_BYTES` | `10485760` | Strict 10 MB upload limit |
+| `MAX_IMAGE_PIXELS` | `4000000` | Max decoded image pixel count (4 MP) |
+| `MAX_IMAGE_DIMENSION` | `4096` | Max width or height in pixels |
 | `MAX_PROBLEM_LENGTH` | `2000` | Max problem description characters |
 | `MAX_SPECS_BYTES` | `16384` | Max optional JSON specs payload bytes |
 | `MAX_SESSION_DOC_BYTES` | `900000` | Firestore document size guard (< 1 MiB) |
@@ -75,13 +85,23 @@ Then open `http://127.0.0.1:8080/` and verify `http://127.0.0.1:8080/health`.
 
 ---
 
-## 5. Security Blockers Before Public Cloud Run Deployment
+## 5. Private Beta Authentication & Security (Cloud Run Direct IAP)
 
-**Do NOT deploy publicly to unauthenticated internet traffic until these blockers are addressed:**
+### Local Development vs. Production Authentication
+- **Local development**: `IAP_AUTH_REQUIRED=false` and `SESSION_STORE=memory`. Mocked tests and local UI workflows run without IAP headers.
+- **Production (Cloud Run Private Beta)**: Set `IAP_AUTH_REQUIRED=true` and `IAP_JWT_AUDIENCE` to the Cloud Run IAP audience string (`/projects/PROJECT_NUMBER/locations/REGION/services/SERVICE_NAME`).
+- The backend verifies the `X-Goog-IAP-JWT-Assertion` header using ES256 signatures against Google's official IAP public keys (`https://www.gstatic.com/iap/verify/public_key`) with key caching and automatic `kid` rotation refresh, validating `iss` (`https://cloud.google.com/iap`), `aud`, `exp`, `iat`, `alg`, and `kid`.
+- Unsigned headers (`X-Goog-Authenticated-User-Email`, `X-Goog-Authenticated-User-Id`) are **never** trusted.
+- Every session is bound to the verified JWT `sub` claim (`owner_id`), and cross-user access or legacy unowned sessions fail closed with HTTP `404`.
+- `GET /health` remains unauthenticated for Cloud Run startup/liveness probes.
 
-1. **No user authentication:** Unguessable `sess_...` IDs provide capability-style URLs only and do not authenticate users or bind sessions to user identities.
-2. **Public Gemini API cost & abuse exposure:** Without authentication or per-IP/per-user rate limiting, an unauthenticated `POST /api/sessions` or `/confirm` endpoint can be abused to trigger unbounded Gemini API calls.
-3. **No rate limiting:** Add Cloud Armor / API Gateway or application-level rate limiting before public exposure.
-4. **Cloud Run scaling & budget caps:** Configure `--max-instances`, `--concurrency`, and GCP billing alerts/quotas.
-5. **Least-privilege IAM:** Run Cloud Run under a dedicated service account with only `roles/datastore.user` (Firestore) and `roles/secretmanager.secretAccessor` (for `GEMINI_API_KEY`).
-6. **Production CORS & docs:** Set `ENABLE_API_DOCS=false` and restrict `CORS_ORIGINS` to the deployed Cloud Run origin.
+### Direct Cloud Run IAP & Invited Users
+1. Enable Identity-Aware Proxy (IAP) directly on the Cloud Run service (`--iap` / Cloud Console Security → IAP) and restrict ingress so unauthenticated traffic cannot bypass IAP.
+2. Grant invited beta users `roles/iap.httpsResourceAccessor` on the Cloud Run IAP resource.
+3. **External users note**: Inviting users outside a Google Workspace organization may require configuring an external OAuth client for IAP in GCP.
+
+### Firestore Collections, TTL & Permissions
+- `circuit_doc_sessions`: Session documents with `expires_at` (enable Firestore TTL policy on `expires_at`).
+- `ai_usage_daily`: Atomic global (`YYYY-MM-DD`, default `MAX_DAILY_AI_REQUESTS=30`) and per-user (`YYYY-MM-DD__user__<hash>`, default `MAX_USER_DAILY_AI_REQUESTS=10`) daily AI quota documents updated in a single Firestore transaction.
+- `ai_rate_limits`: Fixed-window per-user rate-limit documents for expensive AI endpoints (`create_session`, `retry_perception`, `confirm_session`, `submit_observation`) with `expires_at` (enable Firestore TTL policy on `expires_at`).
+- **Cloud Run Service Account IAM**: Grant only `roles/datastore.user` (Firestore) and `roles/secretmanager.secretAccessor` (for `GEMINI_API_KEY` stored in Secret Manager). Configure `--max-instances`, `--concurrency`, and GCP billing alerts before inviting beta testers.
