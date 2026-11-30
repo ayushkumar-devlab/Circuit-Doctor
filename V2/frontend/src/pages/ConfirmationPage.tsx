@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { ChamferPanel } from '../components/ChamferPanel'
-import { ClaimTagBadge, SessionStatusBadge } from '../components/Badges'
+import {
+  ClaimTagBadge,
+  ManualModeBadge,
+  SessionStatusBadge,
+} from '../components/Badges'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { LoadingSkeleton } from '../components/LoadingSkeleton'
 import { WorkflowStepper } from '../components/WorkflowStepper'
@@ -111,17 +115,20 @@ export function ConfirmationPage({
     }))
   }
 
-  const handleConfirm = async () => {
+  const handleConfirm = async (forceManualOnly = false) => {
     if (submitLockRef.current || submitting) return
     submitLockRef.current = true
     setError(null)
     setSubmitting(true)
+    const useManualOnly =
+      forceManualOnly || session.diagnostic_mode === 'manual_only'
     try {
       const res = await apiClient.confirmSession(session.session_id, {
         circuit_model: {
           ...model,
           confirmed_by_student: false,
         },
+        manual_only: useManualOnly,
       })
       setDialogOpen(false)
       onConfirmed(res)
@@ -141,12 +148,17 @@ export function ConfirmationPage({
   }
 
   const inputsLocked = submitting || savedConfirmedOnServer
+  const isManualSource = session.circuit_source === 'student_manual'
+  const isManualMode = session.diagnostic_mode === 'manual_only'
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <WorkflowStepper current={session.workflow_step} />
-        <SessionStatusBadge status={session.status} />
+        <div className="flex flex-wrap items-center gap-2">
+          {isManualMode && <ManualModeBadge />}
+          <SessionStatusBadge status={session.status} />
+        </div>
       </div>
 
       {savedConfirmedOnServer ? (
@@ -179,12 +191,14 @@ export function ConfirmationPage({
           />
           <div className="text-sm">
             <p className="font-semibold text-warning">
-              Confirmation Required — Circuit Not Yet Verified
+              {isManualSource
+                ? 'Student-Entered Circuit — Confirmation Required'
+                : 'Confirmation Required — Circuit Not Yet Verified'}
             </p>
             <p className="text-text-muted mt-0.5">
-              Review the AI-perceived components, values, and connections below.
-              Correct any missing or misread values before starting electrical
-              diagnosis.
+              {isManualSource
+                ? 'Review your manually entered components, tolerances, and connections below before starting deterministic diagnosis.'
+                : 'Review the AI-perceived components, values, and connections below. Correct any missing or misread values before starting electrical diagnosis.'}
             </p>
           </div>
         </div>
@@ -538,19 +552,30 @@ export function ConfirmationPage({
       {submitting ? (
         <LoadingSkeleton message="Analysing evidence..." />
       ) : (
-        <div className="flex justify-end">
+        <div className="flex flex-wrap justify-end gap-3">
           {savedConfirmedOnServer ? (
-            <button
-              type="button"
-              disabled={submitting}
-              aria-busy={submitting}
-              onClick={handleConfirm}
-              className="chamfer inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-bg font-semibold text-sm hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <RefreshCw className="w-4 h-4" aria-hidden="true" />
-              Retry Initial Diagnosis
-            </button>
-          ) : (
+            <>
+              <button
+                type="button"
+                disabled={submitting}
+                aria-busy={submitting}
+                onClick={() => handleConfirm(true)}
+                className="px-4 py-2.5 border border-warning text-warning hover:bg-warning/10 font-semibold text-sm rounded-sm disabled:opacity-40"
+              >
+                Continue in Manual-Only Mode (No AI)
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                aria-busy={submitting}
+                onClick={() => handleConfirm(false)}
+                className="chamfer inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-bg font-semibold text-sm hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                Retry Initial Diagnosis
+              </button>
+            </>
+          ) : isManualMode ? (
             <button
               type="button"
               disabled={submitting}
@@ -559,8 +584,30 @@ export function ConfirmationPage({
               className="chamfer inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-bg font-semibold text-sm hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-              Confirm Circuit &amp; Start Diagnosis
+              Confirm Circuit &amp; Start Manual Diagnosis
             </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={submitting}
+                aria-busy={submitting}
+                onClick={() => handleConfirm(true)}
+                className="px-4 py-2.5 border border-border text-text hover:bg-surface-raised text-sm rounded-sm disabled:opacity-40"
+              >
+                Continue in Manual-Only Mode (No AI)
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                aria-busy={submitting}
+                onClick={() => setDialogOpen(true)}
+                className="chamfer inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-bg font-semibold text-sm hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                Confirm Circuit &amp; Start Diagnosis
+              </button>
+            </>
           )}
         </div>
       )}
@@ -568,10 +615,14 @@ export function ConfirmationPage({
       <ConfirmDialog
         open={dialogOpen}
         title="Confirm Circuit Model"
-        description="Confirming locks this circuit structure as the reference for backend hypothesis generation and deterministic test expectations. Proceed?"
-        confirmLabel="Confirm & Generate Tests"
+        description={
+          isManualMode
+            ? 'Confirming locks this student-entered circuit model for deterministic backend diagnostics (no AI calls). Proceed?'
+            : 'Confirming locks this circuit structure as the reference for backend hypothesis generation and deterministic test expectations. Proceed?'
+        }
+        confirmLabel={isManualMode ? 'Confirm & Start Manual Mode' : 'Confirm & Generate Tests'}
         busy={submitting}
-        onConfirm={handleConfirm}
+        onConfirm={() => handleConfirm(isManualMode)}
         onCancel={() => setDialogOpen(false)}
       />
     </div>

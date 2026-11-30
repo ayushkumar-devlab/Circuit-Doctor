@@ -25,10 +25,27 @@ export function ClaimTagBadge({ tag }: { tag: ClaimTag }) {
       </span>
     )
   }
+  if (tag === 'STUDENT_ENTERED') {
+    return (
+      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono uppercase border border-info text-info rounded-sm">
+        <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+        STUDENT ENTERED
+      </span>
+    )
+  }
   return (
     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono uppercase border border-warning text-warning rounded-sm">
       <HelpCircle className="w-3 h-3" aria-hidden="true" />
       ASSUMED
+    </span>
+  )
+}
+
+export function ManualModeBadge() {
+  return (
+    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-mono uppercase border border-warning bg-warning/10 text-warning rounded-sm">
+      <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      Manual Diagnostic Mode
     </span>
   )
 }

@@ -4,6 +4,7 @@ import type {
   ConfirmSessionResponse,
   CreateSessionResponse,
   HealthResponse,
+  ManualCircuitRequest,
   ObservationRequest,
   ObservationResponse,
   SessionDetailResponse,
@@ -142,6 +143,20 @@ export const apiClient = {
   ): Promise<ConfirmSessionResponse> {
     return requestJson<ConfirmSessionResponse>(
       `/api/sessions/${encodeURIComponent(sessionId)}/confirm`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    )
+  },
+
+  submitManualCircuit(
+    sessionId: string,
+    payload: ManualCircuitRequest
+  ): Promise<CreateSessionResponse> {
+    return requestJson<CreateSessionResponse>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/manual-circuit`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

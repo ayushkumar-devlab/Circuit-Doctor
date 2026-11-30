@@ -101,6 +101,25 @@ test('browser refresh recovery via localStorage + GET session resolves correct v
   assert.equal(isPendingPerceptionSession(afterRetry), false)
   assert.equal(resolveViewForSession(afterRetry), 'confirm')
 
+  // 1b. Manual circuit entry preserves manual_only mode and student_manual source across refresh
+  const afterManual = applyPerceptionResultToSession(
+    pendingPerc,
+    {
+      session_id: 'sess_perc_503',
+      status: 'Investigating',
+      workflow_step: 'OBSERVE',
+      circuit_model: baseCircuit('NE555 astable'),
+      missing_information: [],
+      confirmation_required: true,
+    },
+    'fallback',
+    { manualMode: true }
+  )
+  assert.equal(afterManual.session_id, 'sess_perc_503')
+  assert.equal(afterManual.diagnostic_mode, 'manual_only')
+  assert.equal(afterManual.circuit_source, 'student_manual')
+  assert.equal(resolveViewForSession(afterManual), 'confirm')
+
   // 2. Initial diagnosis 503 persisted confirmed_circuit -> browser refresh routes to confirm retry
   const pendingDiag: SessionDetailResponse = {
     ...afterRetry,

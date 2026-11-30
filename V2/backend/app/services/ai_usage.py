@@ -419,11 +419,50 @@ def _extract_tokens(response: Any) -> tuple[Optional[int], Optional[int]]:
     )
 
 
+def _classify_upstream_error(exc: Exception, status_code: Optional[int]) -> str:
+    if status_code == 429:
+        return "rate_limited"
+    if status_code == 503:
+        return "service_unavailable"
+    if status_code in (401, 403):
+        return "auth_error"
+    if status_code == 400:
+        return "invalid_request"
+    if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower():
+        return "timeout"
+    return "provider_error"
+
+
+def _extract_request_id(exc: Exception) -> Optional[str]:
+    direct = getattr(exc, "request_id", None)
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()[:64]
+    resp = getattr(exc, "response", None)
+    headers = getattr(resp, "headers", None) if resp is not None else getattr(exc, "headers", None)
+    if not headers or not isinstance(headers, Mapping):
+        return None
+    for key in ("x-goog-request-id", "x-request-id", "request-id", "x-cloud-trace-context"):
+        val = headers.get(key) or headers.get(key.upper())
+        if isinstance(val, str) and val.strip():
+            return val.strip()[:64]
+    return None
+
+
+def _extract_total_tokens(response: Any) -> Optional[int]:
+    usage = getattr(response, "usage", None) or getattr(response, "usage_metadata", None)
+    if usage is None:
+        return None
+    total = getattr(usage, "total_tokens", None) or getattr(usage, "total_token_count", None)
+    return int(total) if isinstance(total, int) else None
+
+
 def call_with_bounded_retry(
     fn: Callable[[], Any],
     *,
     provider: str,
     model_id: str,
+    operation: str = "ai_request",
+    automatic_continuation: Optional[bool] = None,
     tracker: Optional[AIUsageTracker | FirestoreDailyUsageTracker] = None,
     max_retries: int = 1,
     max_retry_delay_seconds: float = 2.0,
@@ -437,9 +476,30 @@ def call_with_bounded_retry(
     while True:
         if tracker is not None:
             tracker.reserve_daily_slot()
+        attempt_num = attempts + 1
+        start_ts = time.monotonic()
         try:
             response = fn()
+            latency_ms = round((time.monotonic() - start_ts) * 1000.0, 1)
             in_tok, out_tok = _extract_tokens(response)
+            total_tok = _extract_total_tokens(response)
+            interaction_status = getattr(response, "status", None)
+            logger.info(
+                "AI provider success: provider=%s model=%s operation=%s status=%s "
+                "app_status=%s latency_ms=%s attempts=%s automatic_continuation=%s "
+                "in_tok=%s out_tok=%s total_tok=%s",
+                provider,
+                model_id,
+                operation,
+                200,
+                interaction_status if isinstance(interaction_status, str) else "ok",
+                latency_ms,
+                attempt_num,
+                automatic_continuation if automatic_continuation is not None else "unknown",
+                in_tok if in_tok is not None else "none",
+                out_tok if out_tok is not None else "none",
+                total_tok if total_tok is not None else "none",
+            )
             if tracker is not None:
                 tracker.record_usage(
                     provider=provider,
@@ -451,7 +511,10 @@ def call_with_bounded_retry(
                 )
             return response
         except Exception as exc:
+            latency_ms = round((time.monotonic() - start_ts) * 1000.0, 1)
             status_code = _extract_http_status(exc)
+            category = _classify_upstream_error(exc, status_code)
+            request_id = _extract_request_id(exc)
             if status_code in (429, 503):
                 is_rate_limit = status_code == 429
                 if tracker is not None:
@@ -462,6 +525,19 @@ def call_with_bounded_retry(
                         rate_limited=is_rate_limit,
                     )
                 retry_after = _extract_retry_after_seconds(exc, now_fn=now_fn)
+                logger.warning(
+                    "AI provider error: provider=%s model=%s status=%s exc=%s category=%s "
+                    "request_id=%s retry_after_s=%s latency_ms=%s attempt=%s",
+                    provider,
+                    model_id,
+                    status_code,
+                    type(exc).__name__,
+                    category,
+                    request_id or "none",
+                    f"{retry_after:.1f}" if retry_after is not None else "none",
+                    latency_ms,
+                    attempt_num,
+                )
                 if retry_after is not None and retry_after > max_retry_delay_seconds:
                     if is_rate_limit:
                         raise AIRateLimitError(
@@ -496,6 +572,18 @@ def call_with_bounded_retry(
                     f"{provider.capitalize()} service temporarily unavailable (HTTP 503). "
                     "Please try again shortly."
                 ) from exc
+            logger.warning(
+                "AI provider failure: provider=%s model=%s status=%s exc=%s category=%s "
+                "request_id=%s latency_ms=%s attempt=%s",
+                provider,
+                model_id,
+                status_code or 500,
+                type(exc).__name__,
+                category,
+                request_id or "none",
+                latency_ms,
+                attempt_num,
+            )
             if tracker is not None:
                 tracker.record_usage(
                     provider=provider,

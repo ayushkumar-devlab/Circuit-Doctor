@@ -186,6 +186,202 @@ class TestGeminiServiceAndValidator(unittest.TestCase):
         with self.assertRaises(GeminiTimeoutError):
             svc_timeout.perceive_circuit(_sample_png(), "Check circuit")
 
+    def test_interactions_create_safeguards_and_no_groq_fallback(self):
+        from app.models.circuit import CircuitModel, ComponentSpec
+        from app.services.ai_usage import AIProviderUnavailableError
+        from app.services.diagnostic_service import DiagnosticService
+        from app.services.gemini_service import _default_client_factory
+
+        # 1. Default client factory disables SDK retries (attempts=0 normalizes to 1 total attempt / 0 retries)
+        real_client = _default_client_factory("dummy-key", 15.0)
+        http_opts = real_client._api_client._http_options
+        self.assertEqual(http_opts.retry_options.attempts, 1)
+
+        # 2. Perception passes automatic_continuation=False and store=False
+        seen_perc_kwargs = []
+
+        class _RecordingInteractions:
+            def __init__(self, output_text: str):
+                self._output_text = output_text
+
+            def create(self, **kwargs):
+                seen_perc_kwargs.append(kwargs)
+                return SimpleNamespace(output_text=self._output_text)
+
+        svc = GeminiService(
+            settings=_test_settings(),
+            client_factory=lambda k, t: SimpleNamespace(
+                interactions=_RecordingInteractions(json.dumps(_valid_perception_dict()))
+            ),
+        )
+        svc.perceive_circuit(_sample_png(), "LED off")
+        self.assertEqual(len(seen_perc_kwargs), 1)
+        self.assertIs(seen_perc_kwargs[0]["automatic_continuation"], False)
+        self.assertIs(seen_perc_kwargs[0]["store"], False)
+
+        # 3. DiagnosticService passes automatic_continuation=False and store=False,
+        #    keeps bounded retry, and never falls back to Groq on 503
+        seen_diag_kwargs = []
+
+        class _503Err(RuntimeError):
+            status_code = 503
+
+        class _Failing503Interactions:
+            def create(self, **kwargs):
+                seen_diag_kwargs.append(kwargs)
+                raise _503Err("Service unavailable")
+
+        def _fail_if_groq_called(_k, _t):
+            raise AssertionError("Groq fallback must never be invoked for AI_PROVIDER=gemini")
+
+        diag_svc = DiagnosticService(
+            settings=Settings(
+                ai_provider="gemini",
+                gemini_api_key="test-key",
+                groq_api_key="groq-key-ignored",
+                max_ai_retries=1,
+                max_retry_delay_seconds=0.01,
+            ),
+            client_factory=lambda k, t: SimpleNamespace(
+                interactions=_Failing503Interactions()
+            ),
+            groq_client_factory=_fail_if_groq_called,
+        )
+        circuit = CircuitModel(
+            topology="NE555 astable",
+            variant="NE555",
+            vcc_volts=9.0,
+            components=[ComponentSpec(name="U1", kind="IC", confidence=0.9, tag=ClaimTag.OBSERVED)],
+            confirmed_by_student=True,
+        )
+        with self.assertRaises(AIProviderUnavailableError):
+            diag_svc.generate_initial_diagnosis(
+                problem_description="LED off", confirmed_circuit=circuit
+            )
+        # 1 initial + 1 bounded retry = 2 calls, both with automatic_continuation=False and store=False
+        self.assertEqual(len(seen_diag_kwargs), 2)
+        for kw in seen_diag_kwargs:
+            self.assertIs(kw["automatic_continuation"], False)
+            self.assertIs(kw["store"], False)
+
+    def test_successful_perception_and_diagnostic_observability_logs(self):
+        from app.models.circuit import CircuitModel, ComponentSpec
+        from app.services.diagnostic_service import DiagnosticService
+
+        # 1. Perception success log
+        perc_usage = SimpleNamespace(
+            input_tokens=1502, output_tokens=656, total_tokens=2158
+        )
+        perc_resp = SimpleNamespace(
+            output_text=json.dumps(_valid_perception_dict()),
+            status="completed",
+            usage=perc_usage,
+        )
+        perc_svc = GeminiService(
+            settings=Settings(
+                gemini_api_key="super-secret-api-key-123",
+                gemini_model_id="gemini-3.5-flash-lite",
+            ),
+            client_factory=lambda k, t: SimpleNamespace(
+                interactions=SimpleNamespace(create=lambda **kw: perc_resp)
+            ),
+        )
+        with self.assertLogs("app.services.ai_usage", level="INFO") as cm_perc:
+            perc_svc.perceive_circuit(_sample_png(), "SECRET_PROBLEM_TEXT")
+        perc_logs = "\n".join(cm_perc.output)
+        self.assertIn("AI provider success:", perc_logs)
+        self.assertIn("provider=gemini", perc_logs)
+        self.assertIn("model=gemini-3.5-flash-lite", perc_logs)
+        self.assertIn("operation=perception", perc_logs)
+        self.assertIn("status=200", perc_logs)
+        self.assertIn("app_status=completed", perc_logs)
+        self.assertIn("attempts=1", perc_logs)
+        self.assertIn("automatic_continuation=False", perc_logs)
+        self.assertIn("in_tok=1502", perc_logs)
+        self.assertIn("out_tok=656", perc_logs)
+        self.assertIn("total_tok=2158", perc_logs)
+        self.assertIn("latency_ms=", perc_logs)
+        self.assertNotIn("super-secret-api-key-123", perc_logs)
+        self.assertNotIn("SECRET_PROBLEM_TEXT", perc_logs)
+        self.assertNotIn("NE555P", perc_logs)
+
+        # 2. Diagnostic generation success log
+        diag_payload = {
+            "hypotheses": [
+                {
+                    "hypothesis_id": "H1",
+                    "title": "Pin 4 reset low",
+                    "evidence": "LED off",
+                    "claim_tag": "ASSUMED",
+                    "initial_status": "open",
+                    "why_investigate": "Check reset pin",
+                    "confidence": 0.7,
+                }
+            ],
+            "first_test": {
+                "test_id": "T1",
+                "objective": "Measure Pin 4 voltage",
+                "instrument": "Multimeter",
+                "test_point": "Pin 4 to GND",
+                "procedure": ["Measure DC volts"],
+                "expected_behavior": "9.0 V",
+                "pin_number": 4,
+                "safety": "Verify polarity",
+                "investigates_hypothesis_ids": ["H1"],
+                "is_repeat": False,
+                "repeat_reason": None,
+            },
+            "diagnostic_notes": "SECRET_RAW_DIAG_NOTE",
+        }
+        diag_usage = SimpleNamespace(
+            input_tokens=800, output_tokens=320, total_tokens=1120
+        )
+        diag_resp = SimpleNamespace(
+            output_text=json.dumps(diag_payload),
+            status="completed",
+            usage=diag_usage,
+        )
+        diag_svc = DiagnosticService(
+            settings=Settings(
+                ai_provider="gemini",
+                gemini_api_key="super-secret-api-key-123",
+                gemini_model_id="gemini-3.5-flash-lite",
+            ),
+            client_factory=lambda k, t: SimpleNamespace(
+                interactions=SimpleNamespace(create=lambda **kw: diag_resp)
+            ),
+        )
+        circuit = CircuitModel(
+            topology="NE555 astable",
+            variant="NE555",
+            vcc_volts=9.0,
+            vcc_tolerance_pct=5.0,
+            components=[
+                ComponentSpec(name="U1", kind="IC", confidence=0.9, tag=ClaimTag.OBSERVED)
+            ],
+            confirmed_by_student=True,
+        )
+        with self.assertLogs("app.services.ai_usage", level="INFO") as cm_diag:
+            diag_svc.generate_initial_diagnosis(
+                problem_description="SECRET_PROBLEM_TEXT",
+                confirmed_circuit=circuit,
+            )
+        diag_logs = "\n".join(cm_diag.output)
+        self.assertIn("AI provider success:", diag_logs)
+        self.assertIn("provider=gemini", diag_logs)
+        self.assertIn("model=gemini-3.5-flash-lite", diag_logs)
+        self.assertIn("operation=initial_diagnosis", diag_logs)
+        self.assertIn("status=200", diag_logs)
+        self.assertIn("app_status=completed", diag_logs)
+        self.assertIn("attempts=1", diag_logs)
+        self.assertIn("automatic_continuation=False", diag_logs)
+        self.assertIn("in_tok=800", diag_logs)
+        self.assertIn("out_tok=320", diag_logs)
+        self.assertIn("total_tok=1120", diag_logs)
+        self.assertNotIn("super-secret-api-key-123", diag_logs)
+        self.assertNotIn("SECRET_PROBLEM_TEXT", diag_logs)
+        self.assertNotIn("SECRET_RAW_DIAG_NOTE", diag_logs)
+
     @unittest.skipUnless(
         os.getenv("RUN_LIVE_GEMINI_TESTS") == "1" and bool(os.getenv("GEMINI_API_KEY")),
         "Optional live Gemini API test; set RUN_LIVE_GEMINI_TESTS=1 and GEMINI_API_KEY to run.",

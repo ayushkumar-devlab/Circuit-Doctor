@@ -4,9 +4,10 @@ from pydantic import BaseModel, Field
 
 
 class ClaimTag(str, Enum):
-    """Evidence tag required on every AI or diagnostic claim."""
+    """Evidence tag required on every AI, student, or diagnostic claim."""
 
     OBSERVED = "OBSERVED"
+    STUDENT_ENTERED = "STUDENT_ENTERED"
     ASSUMED = "ASSUMED"
 
 

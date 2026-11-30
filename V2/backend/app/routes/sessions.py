@@ -10,6 +10,7 @@ from app.models.api import (
     ConfirmSessionResponse,
     CreateSessionResponse,
     ErrorResponse,
+    ManualCircuitRequest,
     ObservationRequest,
     ObservationResponse,
     SessionDetailResponse,
@@ -248,6 +249,29 @@ async def retry_perception(
 
 
 @router.post(
+    "/{session_id}/manual-circuit",
+    response_model=CreateSessionResponse,
+)
+def submit_manual_circuit(
+    session_id: str,
+    body: ManualCircuitRequest,
+    service: SessionService = Depends(get_session_service),
+    rate_limiter: RateLimiter = Depends(get_rate_limiter),
+    user: Optional[AuthenticatedUser] = Depends(get_current_user),
+) -> CreateSessionResponse:
+    owner_id = user.sub if user else None
+    try:
+        rate_limiter.check_and_consume(user_id=owner_id, action="manual_circuit")
+        return service.submit_manual_circuit(
+            session_id=session_id,
+            circuit_model=body.circuit_model,
+            owner_id=owner_id,
+        )
+    except Exception as exc:
+        raise _map_domain_error(exc) from exc
+
+
+@router.post(
     "/{session_id}/confirm",
     response_model=ConfirmSessionResponse,
 )
@@ -264,6 +288,7 @@ def confirm_session(
         return service.confirm_session(
             session_id=session_id,
             client_circuit_model=body.circuit_model,
+            manual_only=body.manual_only,
             owner_id=owner_id,
         )
     except Exception as exc:

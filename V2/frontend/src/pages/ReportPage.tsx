@@ -4,12 +4,14 @@ import { ChamferPanel } from '../components/ChamferPanel'
 import {
   ClaimTagBadge,
   HypothesisStatusBadge,
+  ManualModeBadge,
   SessionStatusBadge,
   VerdictBadge,
 } from '../components/Badges'
 import { LoadingSkeleton } from '../components/LoadingSkeleton'
-import { ApiError, apiClient } from '../services/api'
+import { apiClient } from '../services/api'
 import type { SessionReportResponse } from '../types/api'
+import { formatApiErrorMessage } from '../utils/errors'
 import { formatMeasurementTolerance } from '../utils/formatters'
 
 interface ReportPageProps {
@@ -34,9 +36,7 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
       .catch((err) => {
         if (!cancelled) {
           setError(
-            err instanceof ApiError
-              ? err.message
-              : 'Failed to load diagnostic report.'
+            formatApiErrorMessage(err, 'Failed to load diagnostic report.')
           )
         }
       })
@@ -97,13 +97,26 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
 
       <ChamferPanel
         label="DIAGNOSTIC REPORT"
-        rightSlot={<SessionStatusBadge status={report.final_status} />}
+        rightSlot={
+          <div className="flex flex-wrap items-center gap-2">
+            {report.diagnostic_mode === 'manual_only' && <ManualModeBadge />}
+            <SessionStatusBadge status={report.final_status} />
+          </div>
+        }
       >
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div>
               <span className="text-text-muted print-muted">Session ID: </span>
-              <span className="font-mono">{report.session_id}</span>
+              <span className="font-mono break-all">{report.session_id}</span>
+            </div>
+            <div>
+              <span className="text-text-muted print-muted">Data Source: </span>
+              <span className="font-mono">
+                {report.circuit_source === 'student_manual'
+                  ? 'Student-Entered (Manual)'
+                  : 'AI-Perceived + Confirmed'}
+              </span>
             </div>
             <div>
               <span className="text-text-muted print-muted">Updated: </span>
@@ -112,6 +125,15 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
               </span>
             </div>
           </div>
+
+          {report.diagnostic_mode === 'manual_only' && (
+            <div className="border border-warning/60 bg-warning/10 p-3 rounded-sm text-xs text-text">
+              <strong className="text-warning">Manual Diagnostic Mode:</strong>{' '}
+              AI perception/reasoning was bypassed. Expected values are derived
+              only from verified reference packs (NE555 astable) or marked{' '}
+              <span className="font-mono">Unknown</span> for unsupported circuits.
+            </div>
+          )}
 
           <div
             className={`border p-3 rounded-sm flex items-start gap-2.5 ${

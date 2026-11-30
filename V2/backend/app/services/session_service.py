@@ -33,6 +33,11 @@ from app.services.diagnostic_service import (
     DiagnosticService,
     DiagnosticValidationError,
 )
+from app.services.deterministic_diagnosis import (
+    generate_deterministic_followup_diagnosis,
+    generate_deterministic_initial_diagnosis,
+    validate_manual_circuit,
+)
 from app.services.gemini_service import (
     GeminiService,
     GeminiServiceError,
@@ -272,11 +277,56 @@ class SessionService:
                 specs_serialized=session.specs_json,
             )
 
+    def submit_manual_circuit(
+        self,
+        *,
+        session_id: str,
+        circuit_model: CircuitModel,
+        owner_id: Optional[str] = None,
+    ) -> CreateSessionResponse:
+        """Accept student-entered circuit components and connections without calling AI."""
+        session = self._store.get(session_id)
+        self._authorize_session(session, owner_id)
+        if session.status == SessionStatus.RESOLVED:
+            raise ConflictError("Session is already Resolved.")
+        if session.confirmed_circuit is not None or session.perception_state == "completed":
+            raise ConflictError("Session is not awaiting initial circuit entry.")
+
+        try:
+            validated = validate_manual_circuit(circuit_model)
+        except ValueError as exc:
+            raise BadRequestError(str(exc)) from exc
+
+        session.detected_circuit = validated
+        session.perception_state = "manual"
+        session.circuit_source = "student_manual"
+        session.diagnostic_mode = "manual_only"
+        session.diagnostic_log.append(
+            DiagnosticLogEntry(
+                step=WorkflowStep.OBSERVE,
+                message=(
+                    f"Student entered circuit manually ({validated.topology}, {validated.variant}; "
+                    f"{len(validated.components)} components, {len(validated.connections)} connections)."
+                ),
+                tag=ClaimTag.STUDENT_ENTERED,
+            )
+        )
+        stored = self._store.update(session, expected_version=session.version)
+        return CreateSessionResponse(
+            session_id=stored.session_id,
+            status=stored.status,
+            workflow_step=stored.step,
+            circuit_model=stored.detected_circuit,
+            missing_information=stored.detected_circuit.missing_info,
+            confirmation_required=True,
+        )
+
     def confirm_session(
         self,
         *,
         session_id: str,
         client_circuit_model: CircuitModel,
+        manual_only: bool = False,
         owner_id: Optional[str] = None,
     ) -> ConfirmSessionResponse:
         session = self._store.get(session_id)
@@ -297,25 +347,33 @@ class SessionService:
             # Persist student confirmation before reserving AI quota
             session = self._store.update(session, expected_version=session.version)
 
-        # Persist session quota reservation before invoking external AI provider
-        session = self._reserve_session_ai_quota(session, is_followup=False)
-
+        use_manual_only = manual_only or session.diagnostic_mode == "manual_only"
         assert session.confirmed_circuit is not None
-        try:
-            with scoped_usage_user(owner_id):
-                hypotheses, first_test, notes = self._diagnostic.generate_initial_diagnosis(
-                    problem_description=session.problem_description,
-                    confirmed_circuit=session.confirmed_circuit,
-                )
-        except (
-            AIProviderUnavailableError,
-            AIRateLimitError,
-            GeminiServiceError,
-            DiagnosticValidationError,
-        ):
-            session.initial_diagnosis_state = "failed"
-            self._store.update(session, expected_version=session.version)
-            raise
+
+        if use_manual_only:
+            session.diagnostic_mode = "manual_only"
+            hypotheses, first_test, notes = generate_deterministic_initial_diagnosis(
+                problem_description=session.problem_description,
+                confirmed_circuit=session.confirmed_circuit,
+            )
+        else:
+            # Persist session quota reservation before invoking external AI provider
+            session = self._reserve_session_ai_quota(session, is_followup=False)
+            try:
+                with scoped_usage_user(owner_id):
+                    hypotheses, first_test, notes = self._diagnostic.generate_initial_diagnosis(
+                        problem_description=session.problem_description,
+                        confirmed_circuit=session.confirmed_circuit,
+                    )
+            except (
+                AIProviderUnavailableError,
+                AIRateLimitError,
+                GeminiServiceError,
+                DiagnosticValidationError,
+            ):
+                session.initial_diagnosis_state = "failed"
+                self._store.update(session, expected_version=session.version)
+                raise
 
         register_initial_hypotheses(session, hypotheses)
         issue_test_step(session, first_test)
@@ -406,19 +464,14 @@ class SessionService:
         ai_followup_error: Optional[str] = None
 
         if session.status != SessionStatus.RESOLVED:
-            try:
-                # Persist session quota reservation before invoking external AI provider
-                session = self._reserve_session_ai_quota(session, is_followup=True)
-
-                with scoped_usage_user(owner_id):
-                    proposals, proposed_next, notes = self._diagnostic.generate_followup_diagnosis(
-                        problem_description=session.problem_description,
-                        confirmed_circuit=session.confirmed_circuit,
-                        hypotheses=session.hypotheses,
-                        existing_tests=session.tests,
-                        latest_measurement=measurement,
-                        latest_verdict=verdict,
-                    )
+            if session.diagnostic_mode == "manual_only":
+                proposals, proposed_next, notes = generate_deterministic_followup_diagnosis(
+                    confirmed_circuit=session.confirmed_circuit,
+                    hypotheses=session.hypotheses,
+                    existing_tests=session.tests,
+                    latest_measurement=measurement,
+                    latest_verdict=verdict,
+                )
                 apply_hypothesis_proposals(session, proposals, verdict=verdict)
                 if proposed_next is not None:
                     issue_test_step(
@@ -430,21 +483,50 @@ class SessionService:
                 append_diagnostic_log(
                     session,
                     WorkflowStep.ADAPT,
-                    f"Follow-up reasoning: {notes}",
+                    notes,
                     tag=ClaimTag.ASSUMED,
                 )
                 session = self._store.update(session, expected_version=session.version)
-            except (
-                AIProviderUnavailableError,
-                AIQuotaExceededError,
-                AIRateLimitError,
-                GeminiServiceError,
-                DiagnosticValidationError,
-                StateTransitionError,
-            ) as exc:
-                ai_followup_error = (
-                    f"Measurement and verdict were saved, but follow-up reasoning failed: {exc}"
-                )
+            else:
+                try:
+                    # Persist session quota reservation before invoking external AI provider
+                    session = self._reserve_session_ai_quota(session, is_followup=True)
+
+                    with scoped_usage_user(owner_id):
+                        proposals, proposed_next, notes = self._diagnostic.generate_followup_diagnosis(
+                            problem_description=session.problem_description,
+                            confirmed_circuit=session.confirmed_circuit,
+                            hypotheses=session.hypotheses,
+                            existing_tests=session.tests,
+                            latest_measurement=measurement,
+                            latest_verdict=verdict,
+                        )
+                    apply_hypothesis_proposals(session, proposals, verdict=verdict)
+                    if proposed_next is not None:
+                        issue_test_step(
+                            session,
+                            proposed_next,
+                            allow_repeat=bool(proposed_next.repeat_reason),
+                        )
+                        next_test = proposed_next
+                    append_diagnostic_log(
+                        session,
+                        WorkflowStep.ADAPT,
+                        f"Follow-up reasoning: {notes}",
+                        tag=ClaimTag.ASSUMED,
+                    )
+                    session = self._store.update(session, expected_version=session.version)
+                except (
+                    AIProviderUnavailableError,
+                    AIQuotaExceededError,
+                    AIRateLimitError,
+                    GeminiServiceError,
+                    DiagnosticValidationError,
+                    StateTransitionError,
+                ) as exc:
+                    ai_followup_error = (
+                        f"Measurement and verdict were saved, but follow-up reasoning failed: {exc}"
+                    )
 
         latest_obs = session.observations[-1]
         return ObservationResponse(
@@ -476,6 +558,8 @@ class SessionService:
             observations=session.observations,
             evidence_log=session.diagnostic_log,
             missing_information=active_circuit.missing_info,
+            diagnostic_mode=session.diagnostic_mode,
+            circuit_source=session.circuit_source,
             created_at=session.created_at,
             updated_at=session.updated_at,
         )
@@ -530,4 +614,6 @@ class SessionService:
                 and session.resolved_by_verdict_id is not None
             ),
             resolved_by_verdict_id=session.resolved_by_verdict_id,
+            diagnostic_mode=session.diagnostic_mode,
+            circuit_source=session.circuit_source,
         )

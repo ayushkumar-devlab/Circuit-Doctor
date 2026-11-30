@@ -16,6 +16,7 @@ import {
 import { ChamferPanel } from '../components/ChamferPanel'
 import { SessionStatusBadge } from '../components/Badges'
 import { LoadingSkeleton } from '../components/LoadingSkeleton'
+import { ManualCircuitForm } from '../components/ManualCircuitForm'
 import { ApiError, apiClient } from '../services/api'
 import type {
   CreateSessionResponse,
@@ -33,7 +34,8 @@ interface DashboardPageProps {
   onSessionCreated: (
     res: CreateSessionResponse,
     problem: string,
-    imageFile: File
+    imageFile: File | null,
+    options?: { manualMode?: boolean }
   ) => void
   onOpenSession: (sessionId: string) => Promise<void>
 }
@@ -62,11 +64,14 @@ export function DashboardPage({
   const [resumeId, setResumeId] = useState('')
   const [resumingId, setResumingId] = useState<string | null>(null)
   const [resumeError, setResumeError] = useState<string | null>(null)
+  const [manualModeOpen, setManualModeOpen] = useState(false)
 
   const isRecoveringPerception = Boolean(pendingPerceptionSession)
 
   useEffect(() => {
-    if (pendingPerceptionSession && !problem.trim()) {
+    if (!pendingPerceptionSession) {
+      setManualModeOpen(false)
+    } else if (!problem.trim()) {
       setProblem(pendingPerceptionSession.problem_description)
     }
   }, [pendingPerceptionSession, problem])
@@ -218,7 +223,7 @@ export function DashboardPage({
         }
         accentBorder={isRecoveringPerception ? 'warning' : 'primary'}
       >
-        <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+        <div className="space-y-5">
           {pendingPerceptionSession && (
             <div
               role="status"
@@ -236,25 +241,56 @@ export function DashboardPage({
               <p className="text-text">
                 Your problem description and specifications are preserved under
                 this session ID. Re-upload or keep your circuit photograph and
-                retry without creating a duplicate session.
+                retry, or enter your circuit components manually without AI.
               </p>
-              {onClearPendingPerception && (
-                <div>
+              <div className="flex flex-wrap items-center gap-2">
+                {!manualModeOpen && (
                   <button
                     type="button"
                     disabled={submitting}
                     onClick={() => {
                       setError(null)
+                      setManualModeOpen(true)
+                    }}
+                    className="px-2.5 py-1 border border-info text-info hover:bg-info/10 rounded-sm font-semibold disabled:opacity-50"
+                  >
+                    Enter Circuit Manually
+                  </button>
+                )}
+                {onClearPendingPerception && (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      setError(null)
+                      setManualModeOpen(false)
                       onClearPendingPerception()
                     }}
                     className="px-2.5 py-1 border border-border text-text-muted hover:text-text hover:bg-surface-raised rounded-sm disabled:opacity-50"
                   >
                     Start New Session Instead
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
+
+          {pendingPerceptionSession && manualModeOpen ? (
+            <ManualCircuitForm
+              sessionId={pendingPerceptionSession.session_id}
+              onCancel={() => setManualModeOpen(false)}
+              onSubmitted={(res) => {
+                setManualModeOpen(false)
+                onSessionCreated(
+                  res,
+                  pendingPerceptionSession.problem_description || problem.trim(),
+                  null,
+                  { manualMode: true }
+                )
+              }}
+            />
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-5" noValidate>
           <div className="space-y-1.5">
             <label className="block text-sm font-medium text-text">
               Circuit Photograph
@@ -435,7 +471,9 @@ export function DashboardPage({
               </button>
             </div>
           )}
-        </form>
+            </form>
+          )}
+        </div>
       </ChamferPanel>
 
       <div className="space-y-6">

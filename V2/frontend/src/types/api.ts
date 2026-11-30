@@ -12,7 +12,11 @@ export type WorkflowStep =
   | 'ADAPT'
   | 'VERIFY'
 
-export type ClaimTag = 'OBSERVED' | 'ASSUMED'
+export type ClaimTag = 'OBSERVED' | 'STUDENT_ENTERED' | 'ASSUMED'
+
+export type DiagnosticMode = 'ai' | 'manual_only'
+
+export type CircuitSource = 'ai_perceived' | 'student_manual'
 
 export type HypothesisStatus = 'open' | 'supported' | 'weakened' | 'eliminated'
 
@@ -138,6 +142,11 @@ export interface CreateSessionResponse {
 
 export interface ConfirmSessionRequest {
   circuit_model: CircuitModel
+  manual_only?: boolean
+}
+
+export interface ManualCircuitRequest {
+  circuit_model: CircuitModel
 }
 
 export interface ConfirmSessionResponse {
@@ -183,6 +192,8 @@ export interface SessionDetailResponse {
   observations: ObservationRecord[]
   evidence_log: DiagnosticLogEntry[]
   missing_information: string[]
+  diagnostic_mode?: DiagnosticMode
+  circuit_source?: CircuitSource
   created_at: string
   updated_at: string
 }
@@ -218,6 +229,8 @@ export interface SessionReportResponse {
   final_status: SessionStatus
   verified: boolean
   resolved_by_verdict_id?: string | null
+  diagnostic_mode?: DiagnosticMode
+  circuit_source?: CircuitSource
 }
 
 export interface RecentSessionSummary {

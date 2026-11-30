@@ -45,6 +45,13 @@ class ConfirmSessionRequest(BaseModel):
     """Request for POST /api/sessions/{session_id}/confirm."""
 
     circuit_model: CircuitModel
+    manual_only: bool = False
+
+
+class ManualCircuitRequest(BaseModel):
+    """Request for POST /api/sessions/{session_id}/manual-circuit."""
+
+    circuit_model: CircuitModel
 
 
 class ConfirmSessionResponse(BaseModel):
@@ -98,6 +105,8 @@ class SessionDetailResponse(BaseModel):
     observations: list[ObservationRecord]
     evidence_log: list[DiagnosticLogEntry]
     missing_information: list[str]
+    diagnostic_mode: str = "ai"
+    circuit_source: str = "ai_perceived"
     created_at: datetime
     updated_at: datetime
 
@@ -137,3 +146,5 @@ class SessionReportResponse(BaseModel):
     final_status: SessionStatus
     verified: bool
     resolved_by_verdict_id: Optional[str] = None
+    diagnostic_mode: str = "ai"
+    circuit_source: str = "ai_perceived"

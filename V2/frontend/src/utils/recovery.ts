@@ -70,9 +70,11 @@ export function resolveViewForSession(
 export function applyPerceptionResultToSession(
   existing: SessionDetailResponse | null,
   res: CreateSessionResponse,
-  problemFallback: string
+  problemFallback: string,
+  options?: { manualMode?: boolean }
 ): SessionDetailResponse {
   const now = new Date().toISOString()
+  const isManual = Boolean(options?.manualMode)
   return {
     session_id: res.session_id,
     problem_description: existing?.problem_description || problemFallback,
@@ -85,6 +87,10 @@ export function applyPerceptionResultToSession(
     observations: existing?.observations || [],
     evidence_log: existing?.evidence_log || [],
     missing_information: res.missing_information,
+    diagnostic_mode: isManual ? 'manual_only' : existing?.diagnostic_mode || 'ai',
+    circuit_source: isManual
+      ? 'student_manual'
+      : existing?.circuit_source || 'ai_perceived',
     created_at: existing?.created_at || now,
     updated_at: now,
   }

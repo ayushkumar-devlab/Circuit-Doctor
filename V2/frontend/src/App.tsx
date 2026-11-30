@@ -130,14 +130,16 @@ export function App() {
   const handleSessionCreated = (
     res: CreateSessionResponse,
     problem: string,
-    imageFile: File
+    imageFile: File | null,
+    options?: { manualMode?: boolean }
   ) => {
     if (circuitImageUrl) URL.revokeObjectURL(circuitImageUrl)
-    setCircuitImageUrl(URL.createObjectURL(imageFile))
+    setCircuitImageUrl(imageFile ? URL.createObjectURL(imageFile) : null)
     const initial = applyPerceptionResultToSession(
       pendingPerceptionSession,
       res,
-      problem
+      problem,
+      options
     )
     setPendingPerceptionSession(null)
     setSession(initial)

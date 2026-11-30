@@ -198,6 +198,75 @@ test('apiClient handles health and structured HTTP error responses', async () =>
   assert.equal(obs.verdict.verdict, 'MATCH')
   assert.ok(obs.ai_followup_error?.includes('Measurement and verdict were saved'))
 
+  // 5b. Manual circuit entry & manual-only confirmation reuse same session_id
+  let manualPayloadSeen: unknown = null
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url.endsWith('/api/sessions/sess_recover_1/manual-circuit')) {
+      manualPayloadSeen = JSON.parse(String(init?.body || '{}'))
+      return new Response(
+        JSON.stringify({
+          session_id: 'sess_recover_1',
+          status: 'Investigating',
+          workflow_step: 'OBSERVE',
+          circuit_model: {
+            ...retried.circuit_model,
+            components: [
+              {
+                name: 'U1',
+                kind: 'IC',
+                confidence: 1.0,
+                tag: 'STUDENT_ENTERED',
+              },
+            ],
+          },
+          missing_information: [],
+          confirmation_required: true,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    }
+    if (url.endsWith('/api/sessions/sess_recover_1/confirm')) {
+      const body = JSON.parse(String(init?.body || '{}'))
+      assert.equal(body.manual_only, true)
+      return new Response(
+        JSON.stringify({
+          session_id: 'sess_recover_1',
+          status: 'Investigating',
+          workflow_step: 'TEST',
+          circuit_model: { ...retried.circuit_model, confirmed_by_student: true },
+          hypotheses: [],
+          first_test: {
+            test_id: 'T1',
+            objective: 'Measure Pin 4',
+            instrument: 'Multimeter',
+            test_point: 'Pin 4 to GND',
+            procedure: ['Probe Pin 4'],
+            expected_result_text: '9.0 V',
+            safety: 'Polarity',
+            investigates_hypothesis_ids: ['H1'],
+            completed: false,
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    }
+    throw new Error(`Unexpected URL: ${url}`)
+  }) as typeof fetch
+
+  const manualRes = await apiClient.submitManualCircuit('sess_recover_1', {
+    circuit_model: retried.circuit_model,
+  })
+  assert.equal(manualRes.session_id, 'sess_recover_1')
+  assert.equal(manualRes.circuit_model.components[0].tag, 'STUDENT_ENTERED')
+  assert.ok(manualPayloadSeen)
+
+  const manualConfirmed = await apiClient.confirmSession('sess_recover_1', {
+    circuit_model: manualRes.circuit_model,
+    manual_only: true,
+  })
+  assert.equal(manualConfirmed.session_id, 'sess_recover_1')
+
   // 6. Network error
   globalThis.fetch = (async () => {
     throw new TypeError('Failed to fetch')

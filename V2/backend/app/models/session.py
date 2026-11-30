@@ -84,6 +84,8 @@ class DiagnosticSession(BaseModel):
     specs_json: Optional[str] = None
     perception_state: str = "pending"
     initial_diagnosis_state: str = "pending"
+    diagnostic_mode: str = "ai"
+    circuit_source: str = "ai_perceived"
     ai_request_count: int = Field(default=0, ge=0)
     ai_followup_count: int = Field(default=0, ge=0)
     version: int = Field(default=1, ge=1)

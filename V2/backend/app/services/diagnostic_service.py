@@ -213,7 +213,13 @@ class DiagnosticService:
         self._groq_client_factory = groq_client_factory or _default_groq_client_factory
         self._usage_tracker = usage_tracker
 
-    def _call_structured(self, user_prompt: str, schema: type[Any]) -> Any:
+    def _call_structured(
+        self,
+        user_prompt: str,
+        schema: type[Any],
+        *,
+        operation: str = "diagnostic",
+    ) -> Any:
         provider = (self._settings.ai_provider or "gemini").strip().lower()
         if provider not in SUPPORTED_AI_PROVIDERS:
             raise GeminiConfigurationError(
@@ -261,9 +267,13 @@ class DiagnosticService:
                         },
                         response_format=schema.model_json_schema(),
                         response_mime_type="application/json",
+                        automatic_continuation=False,
+                        store=False,
                     ),
                     provider="gemini",
                     model_id=self._settings.gemini_model_id,
+                    operation=operation,
+                    automatic_continuation=False,
                     tracker=self._usage_tracker,
                     max_retries=self._settings.max_ai_retries,
                     max_retry_delay_seconds=self._settings.max_retry_delay_seconds,
@@ -318,7 +328,7 @@ class DiagnosticService:
             reference_facts_json=ref_json,
         )
         parsed: InitialDiagnosisResponse = self._call_structured(
-            prompt, InitialDiagnosisResponse
+            prompt, InitialDiagnosisResponse, operation="initial_diagnosis"
         )
 
         seen_hids: set[str] = set()
@@ -369,7 +379,7 @@ class DiagnosticService:
             reference_facts_json=ref_json,
         )
         parsed: FollowUpDiagnosisResponse = self._call_structured(
-            prompt, FollowUpDiagnosisResponse
+            prompt, FollowUpDiagnosisResponse, operation="followup_diagnosis"
         )
 
         valid_hids = {h.id for h in hypotheses}

@@ -1,7 +1,11 @@
 import { useRef, useState } from 'react'
 import { FileText, RefreshCw } from 'lucide-react'
 import { ChamferPanel } from '../components/ChamferPanel'
-import { ClaimTagBadge, SessionStatusBadge } from '../components/Badges'
+import {
+  ClaimTagBadge,
+  ManualModeBadge,
+  SessionStatusBadge,
+} from '../components/Badges'
 import { HypothesisLedger } from '../components/HypothesisLedger'
 import { LoadingSkeleton } from '../components/LoadingSkeleton'
 import { MeasurementForm } from '../components/MeasurementForm'
@@ -86,7 +90,8 @@ export function DiagnosticWorkspacePage({
       {/* Top stepper + session meta */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <WorkflowStepper current={session.workflow_step} />
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {session.diagnostic_mode === 'manual_only' && <ManualModeBadge />}
           <button
             type="button"
             disabled={refreshing}
