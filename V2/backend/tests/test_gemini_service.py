@@ -311,6 +311,7 @@ class TestGeminiServiceAndValidator(unittest.TestCase):
                 {
                     "hypothesis_id": "H1",
                     "title": "Pin 4 reset low",
+                    "explanation": "Reset pin held low disables output",
                     "evidence": "LED off",
                     "claim_tag": "ASSUMED",
                     "initial_status": "open",
@@ -324,7 +325,9 @@ class TestGeminiServiceAndValidator(unittest.TestCase):
                 "instrument": "Multimeter",
                 "test_point": "Pin 4 to GND",
                 "procedure": ["Measure DC volts"],
+                "expected_result": "9.0 V",
                 "expected_behavior": "9.0 V",
+                "reason_for_selection": "Verify reset pin is tied high",
                 "pin_number": 4,
                 "safety": "Verify polarity",
                 "investigates_hypothesis_ids": ["H1"],
