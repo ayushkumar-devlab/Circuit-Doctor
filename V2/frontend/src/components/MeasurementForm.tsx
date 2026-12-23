@@ -5,6 +5,11 @@ import type {
   ObservationRequest,
   TestStep,
 } from '../types/api'
+import {
+  ALL_MEASUREMENT_UNITS,
+  areUnitsCompatible,
+  inferDefaultUnitForTest,
+} from '../utils/validation'
 
 interface MeasurementFormProps {
   activeTests: TestStep[]
@@ -14,7 +19,17 @@ interface MeasurementFormProps {
   onSubmit: (payload: ObservationRequest) => Promise<void> | void
 }
 
-const UNITS: MeasurementUnit[] = ['V', 'mA', 'Hz', 'HIGH', 'LOW']
+const UNIT_LABELS: Record<MeasurementUnit, string> = {
+  V: 'V (Voltage)',
+  mA: 'mA (Current)',
+  Hz: 'Hz (Frequency)',
+  Ohm: 'Ohm (Resistance)',
+  kOhm: 'kOhm (Resistance)',
+  MOhm: 'MOhm (Resistance)',
+  CONTINUITY: 'CONTINUITY (Beep / Open)',
+  HIGH: 'HIGH (Logic)',
+  LOW: 'LOW (Logic)',
+}
 
 export function MeasurementForm({
   activeTests,
@@ -27,8 +42,11 @@ export function MeasurementForm({
     activeTests[0]?.test_id || ''
   )
   const [measuredValue, setMeasuredValue] = useState<string>('')
-  const [unit, setUnit] = useState<MeasurementUnit>(
-    (activeTests[0]?.expected_unit as MeasurementUnit) || 'V'
+  const [continuityState, setContinuityState] = useState<'CONTINUITY' | 'OPEN'>(
+    'CONTINUITY'
+  )
+  const [unit, setUnit] = useState<MeasurementUnit>(() =>
+    inferDefaultUnitForTest(activeTests[0])
   )
   const [instrument, setInstrument] = useState<string>(
     activeTests[0]?.instrument || ''
@@ -44,9 +62,8 @@ export function MeasurementForm({
     const first = activeTests[0]
     if (!first) return
     setSelectedTestId(first.test_id)
-    if (first.expected_unit && UNITS.includes(first.expected_unit as MeasurementUnit)) {
-      setUnit(first.expected_unit as MeasurementUnit)
-    }
+    setUnit(inferDefaultUnitForTest(first))
+    setContinuityState('CONTINUITY')
     setInstrument(first.instrument || '')
     setMeasuredValue('')
     setNotes('')
@@ -58,7 +75,12 @@ export function MeasurementForm({
       ? selectedTestId
       : activeTests[0]?.test_id || ''
 
+  const activeTest =
+    activeTests.find((t) => t.test_id === effectiveTestId) || activeTests[0]
+
   const isLogicUnit = unit === 'HIGH' || unit === 'LOW'
+  const isContinuityUnit = unit === 'CONTINUITY'
+  const isResistanceUnit = unit === 'Ohm' || unit === 'kOhm' || unit === 'MOhm'
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -69,9 +91,18 @@ export function MeasurementForm({
       return
     }
 
+    if (!areUnitsCompatible(activeTest?.expected_unit, unit)) {
+      setValidationError(
+        `Selected unit '${unit}' is incompatible with expected unit '${activeTest?.expected_unit}'.`
+      )
+      return
+    }
+
     let parsedValue: number | string | null = null
     if (isLogicUnit) {
       parsedValue = unit
+    } else if (isContinuityUnit) {
+      parsedValue = continuityState
     } else {
       const trimmed = measuredValue.trim()
       if (!trimmed) {
@@ -83,8 +114,12 @@ export function MeasurementForm({
         setValidationError('Measured value must be a finite number.')
         return
       }
-      if (unit === 'Hz' && num < 0) {
-        setValidationError('Frequency cannot be negative.')
+      if ((unit === 'Hz' || isResistanceUnit) && num < 0) {
+        setValidationError(
+          unit === 'Hz'
+            ? 'Frequency cannot be negative.'
+            : 'Resistance cannot be negative.'
+        )
         return
       }
       parsedValue = num
@@ -170,18 +205,39 @@ export function MeasurementForm({
             htmlFor="obs-measured-value"
             className="block text-xs text-text-muted mb-1"
           >
-            Measured Value
+            {isContinuityUnit ? 'Continuity Result' : 'Measured Value'}
           </label>
-          <input
-            id="obs-measured-value"
-            type={isLogicUnit ? 'text' : 'number'}
-            step="any"
-            value={isLogicUnit ? unit : measuredValue}
-            disabled={disabled || submitting || isLogicUnit}
-            onChange={(e) => setMeasuredValue(e.target.value)}
-            placeholder={isLogicUnit ? unit : 'e.g. 4.98'}
-            className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-sm text-text tabular-nums disabled:opacity-60"
-          />
+          {isContinuityUnit ? (
+            <select
+              id="obs-measured-value"
+              value={continuityState}
+              disabled={disabled || submitting}
+              onChange={(e) =>
+                setContinuityState(e.target.value as 'CONTINUITY' | 'OPEN')
+              }
+              className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-sm text-text"
+            >
+              <option value="CONTINUITY">CONTINUITY (Connected / Beep)</option>
+              <option value="OPEN">OPEN (No Continuity / OL)</option>
+            </select>
+          ) : (
+            <input
+              id="obs-measured-value"
+              type={isLogicUnit ? 'text' : 'number'}
+              step="any"
+              value={isLogicUnit ? unit : measuredValue}
+              disabled={disabled || submitting || isLogicUnit}
+              onChange={(e) => setMeasuredValue(e.target.value)}
+              placeholder={
+                isLogicUnit
+                  ? unit
+                  : isResistanceUnit
+                    ? 'e.g. 10.0'
+                    : 'e.g. 4.98'
+              }
+              className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-sm text-text tabular-nums disabled:opacity-60"
+            />
+          )}
         </div>
 
         <div>
@@ -198,14 +254,20 @@ export function MeasurementForm({
             onChange={(e) => setUnit(e.target.value as MeasurementUnit)}
             className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-sm text-text"
           >
-            {UNITS.map((u) => (
+            {ALL_MEASUREMENT_UNITS.map((u) => (
               <option key={u} value={u}>
-                {u}
+                {UNIT_LABELS[u]}
               </option>
             ))}
           </select>
         </div>
       </div>
+
+      {(isContinuityUnit || isResistanceUnit) && (
+        <div className="border border-warning/40 bg-warning/10 text-warning px-3 py-2 rounded-sm text-xs">
+          Power OFF the circuit and discharge capacitors before measuring continuity or resistance.
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
         <div>

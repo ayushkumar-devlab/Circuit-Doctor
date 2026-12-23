@@ -9,6 +9,10 @@ class MeasurementUnit(str, Enum):
     V = "V"
     MA = "mA"
     HZ = "Hz"
+    OHM = "Ohm"
+    KOHM = "kOhm"
+    MOHM = "MOhm"
+    CONTINUITY = "CONTINUITY"
     HIGH = "HIGH"
     LOW = "LOW"
 

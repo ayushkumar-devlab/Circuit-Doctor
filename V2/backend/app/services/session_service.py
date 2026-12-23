@@ -21,7 +21,11 @@ from app.models.session import (
     TestStep,
     WorkflowStep,
 )
-from app.services.analyser import compare_measurement
+from app.reference_packs.ne555_astable import validate_ne555_astable_connections
+from app.services.analyser import (
+    are_measurement_units_compatible,
+    compare_measurement,
+)
 from app.services.ai_usage import (
     AIProviderUnavailableError,
     AIQuotaExceededError,
@@ -224,7 +228,20 @@ class SessionService:
             raise RecoverablePerceptionError(session_id=stored.session_id, cause=exc) from exc
 
         # Enforce unconfirmed initial state regardless of anything else
-        detected = result.circuit_model.model_copy(update={"confirmed_by_student": False})
+        updates: dict = {"confirmed_by_student": False}
+        if specs_serialized is not None:
+            try:
+                specs_obj = json.loads(specs_serialized)
+                if isinstance(specs_obj, dict):
+                    if result.circuit_model.variant == "Unknown" and isinstance(specs_obj.get("variant"), str) and specs_obj["variant"].strip():
+                        updates["variant"] = specs_obj["variant"].strip()
+                    if result.circuit_model.vcc_volts is None and isinstance(specs_obj.get("vcc_volts"), (int, float)) and not isinstance(specs_obj["vcc_volts"], bool):
+                        v = float(specs_obj["vcc_volts"])
+                        if 0.0 < v <= 50.0:
+                            updates["vcc_volts"] = v
+            except Exception:
+                pass
+        detected = result.circuit_model.model_copy(update=updates)
         stored.detected_circuit = detected
         stored.perception_state = "completed"
         stored.diagnostic_log.append(
@@ -419,9 +436,29 @@ class SessionService:
         if matching_test.completed:
             raise ConflictError(f"Test '{req.test_id}' has already been completed.")
 
+        if matching_test.expected_unit is not None and not are_measurement_units_compatible(
+            matching_test.expected_unit, req.unit.value
+        ):
+            raise BadRequestError(
+                f"Incompatible measurement unit '{req.unit.value}' for test '{req.test_id}' "
+                f"(expected unit compatible with '{matching_test.expected_unit}')."
+            )
+
+        expected_value: Optional[float | str] = matching_test.expected_numeric
+        if expected_value is None and matching_test.expected_unit in (
+            "CONTINUITY",
+            "HIGH",
+            "LOW",
+        ):
+            expected_value = (
+                matching_test.expected_result_text
+                if matching_test.expected_result_text != "Unknown"
+                else matching_test.expected_unit
+            )
+
         # Derive expected value & tolerance strictly from trusted backend test/reference data
         verdict = compare_measurement(
-            expected_value=matching_test.expected_numeric,
+            expected_value=expected_value,
             expected_unit=matching_test.expected_unit,
             measured_value=req.measured_value,
             measured_unit=req.unit.value,
@@ -447,9 +484,20 @@ class SessionService:
         )
 
         # Resolve only on deterministic MATCH for a verification test (e.g. frequency or final check)
+        # AND when NE555 astable topology connections are verified (if applicable).
+        topology_verified = True
+        if (
+            session.confirmed_circuit.variant.strip().upper() == "NE555"
+            and "astable" in session.confirmed_circuit.topology.strip().lower()
+        ):
+            topology_verified = validate_ne555_astable_connections(
+                session.confirmed_circuit
+            ).topology_verified
+
         is_verification_match = (
             verdict.verdict == VerdictType.MATCH
             and matching_test.expected_unit == "Hz"
+            and topology_verified
         )
         record_observation_and_evaluate(
             session,

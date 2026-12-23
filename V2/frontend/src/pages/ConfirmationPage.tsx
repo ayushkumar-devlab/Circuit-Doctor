@@ -117,6 +117,12 @@ export function ConfirmationPage({
 
   const handleConfirm = async (forceManualOnly = false) => {
     if (submitLockRef.current || submitting) return
+    const trimmedVariant = model.variant.trim()
+    const trimmedTopology = model.topology.trim()
+    if (!trimmedTopology || !trimmedVariant) {
+      setError('Topology and IC Variant are required before confirming.')
+      return
+    }
     submitLockRef.current = true
     setError(null)
     setSubmitting(true)
@@ -126,6 +132,8 @@ export function ConfirmationPage({
       const res = await apiClient.confirmSession(session.session_id, {
         circuit_model: {
           ...model,
+          topology: trimmedTopology,
+          variant: trimmedVariant,
           confirmed_by_student: false,
         },
         manual_only: useManualOnly,
@@ -310,6 +318,14 @@ export function ConfirmationPage({
                 />
               </div>
             </div>
+
+            {(model.variant.trim().toUpperCase() === 'UNKNOWN' ||
+              model.vcc_volts === null ||
+              model.vcc_volts === undefined) && (
+              <div className="border border-info/40 bg-info/10 p-2.5 rounded-sm text-xs text-text-muted">
+                Specify the IC variant (e.g. <span className="font-mono text-text">NE555</span>) and Supply VCC (e.g. <span className="font-mono text-text">5</span> V) to enable deterministic reference checks.
+              </div>
+            )}
 
             {model.missing_info.length > 0 && (
               <div className="border border-warning/50 bg-warning/5 p-3 rounded-sm space-y-1">

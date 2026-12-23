@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { validateCircuitImageFile } from './validation.ts'
+import {
+  areUnitsCompatible,
+  inferDefaultUnitForTest,
+  validateCircuitImageFile,
+} from './validation.ts'
 
 test('validateCircuitImageFile accepts valid PNG, JPEG, WEBP', () => {
   assert.deepEqual(
@@ -40,4 +44,55 @@ test('validateCircuitImageFile rejects unsupported formats, empty, and oversized
   })
   assert.equal(big.valid, false)
   assert.match(big.error || '', /10 MB/)
+})
+
+test('inferDefaultUnitForTest selects CONTINUITY/Ohm/mA/Hz appropriately without defaulting continuity to V', () => {
+  assert.equal(
+    inferDefaultUnitForTest({
+      expected_unit: null,
+      objective: 'Verify continuity between U1 Pin 6 and C1 positive terminal',
+      instrument: 'Multimeter in continuity/resistance mode',
+    }),
+    'CONTINUITY'
+  )
+  assert.equal(
+    inferDefaultUnitForTest({
+      expected_unit: 'CONTINUITY',
+      objective: 'Check trace',
+      instrument: 'Multimeter',
+    }),
+    'CONTINUITY'
+  )
+  assert.equal(
+    inferDefaultUnitForTest({
+      expected_unit: null,
+      objective: 'Measure resistor RA resistance',
+      instrument: 'Multimeter (Ohm)',
+    }),
+    'Ohm'
+  )
+  assert.equal(
+    inferDefaultUnitForTest({
+      expected_unit: null,
+      objective: 'Measure supply current',
+      instrument: 'Ammeter',
+    }),
+    'mA'
+  )
+  assert.equal(
+    inferDefaultUnitForTest({
+      expected_unit: null,
+      objective: 'Measure Pin 3 output frequency',
+      instrument: 'Oscilloscope',
+    }),
+    'Hz'
+  )
+})
+
+test('areUnitsCompatible enforces unit family compatibility', () => {
+  assert.equal(areUnitsCompatible('CONTINUITY', 'CONTINUITY'), true)
+  assert.equal(areUnitsCompatible('CONTINUITY', 'V'), false)
+  assert.equal(areUnitsCompatible('Ohm', 'kOhm'), true)
+  assert.equal(areUnitsCompatible('Ohm', 'V'), false)
+  assert.equal(areUnitsCompatible(null, 'V'), true)
 })

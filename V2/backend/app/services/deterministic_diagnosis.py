@@ -14,6 +14,7 @@ from app.reference_packs.ne555_astable import (
     NE555_LIMITS,
     calculate_ne555_astable,
     expected_pin_voltage_astable,
+    validate_ne555_astable_connections,
 )
 from app.services.analyser import normalize_capacitance_f, normalize_resistance_ohm
 
@@ -241,6 +242,7 @@ def generate_deterministic_initial_diagnosis(
         confirmed_circuit.vcc_volts
     ):
         assert confirmed_circuit.vcc_volts is not None
+        topo_val = validate_ne555_astable_connections(confirmed_circuit)
         hyps = [
             Hypothesis(
                 id="H1",
@@ -259,6 +261,22 @@ def generate_deterministic_initial_diagnosis(
                 rationale="Open, shorted, or incorrect RA/RB/C prevents expected astable timing.",
             ),
         ]
+        if topo_val.missing_connections or topo_val.incorrect_connections or topo_val.ambiguous_connections:
+            issues = (
+                topo_val.incorrect_connections
+                + topo_val.missing_connections
+                + topo_val.ambiguous_connections
+            )
+            hyps.append(
+                Hypothesis(
+                    id="H3",
+                    title="Incomplete or incorrect NE555 astable wiring connections",
+                    evidence_summary="; ".join(issues)[:300],
+                    tag=ClaimTag.ASSUMED,
+                    status=HypothesisStatus.SUPPORTED if topo_val.incorrect_connections else HypothesisStatus.OPEN,
+                    rationale="Standard NE555 astable operation requires all 8 power, reset, timing, and bypass connections.",
+                )
+            )
 
         exp_v, _ = expected_pin_voltage_astable(
             4,

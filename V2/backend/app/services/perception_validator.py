@@ -1,6 +1,7 @@
 import json
 import math
-from typing import Any, Union
+import re
+from typing import Any, Optional, Union
 
 from pydantic import ValidationError
 
@@ -23,6 +24,41 @@ class PerceptionValidationError(ValueError):
 def _require_finite(value: float, name: str) -> None:
     if not math.isfinite(value):
         raise PerceptionValidationError(f"{name} must be finite (got {value}).")
+
+
+_SUPPLY_NAMES: frozenset[str] = frozenset(
+    {"VCC", "V1", "SUPPLY", "PSU", "BATTERY", "POWER", "POWER_SUPPLY", "VIN"}
+)
+
+
+def _extract_detected_variant(perception: CircuitPerceptionResponse) -> str:
+    """Return explicitly observed IC variant (e.g. NE555) or 'Unknown' without guessing."""
+    for comp in perception.components:
+        candidates = [comp.visible_label or "", comp.component_type or "", comp.component_id or ""]
+        for text in candidates:
+            if re.search(r"\bNE555[A-Z0-9]*\b", text.upper()):
+                return "NE555"
+    return "Unknown"
+
+
+def _extract_detected_vcc(perception: CircuitPerceptionResponse) -> Optional[float]:
+    """Return explicitly perceived supply voltage in Volts if within (0, 50], else None."""
+    for comp in perception.components:
+        id_up = comp.component_id.strip().upper()
+        type_up = comp.component_type.strip().upper().replace(" ", "_")
+        if id_up in _SUPPLY_NAMES or type_up in _SUPPLY_NAMES:
+            if comp.interpreted_value is None or not math.isfinite(comp.interpreted_value):
+                continue
+            unit_l = (comp.unit or "V").strip().lower()
+            if unit_l == "mv":
+                val_v = float(comp.interpreted_value) / 1000.0
+            elif unit_l == "v":
+                val_v = float(comp.interpreted_value)
+            else:
+                continue
+            if 0.0 < val_v <= 50.0:
+                return val_v
+    return None
 
 
 def validate_and_convert_perception(
@@ -120,8 +156,8 @@ def validate_and_convert_perception(
 
     circuit_model = CircuitModel(
         topology=perception.topology.proposed_type,
-        variant="Unknown",
-        vcc_volts=None,
+        variant=_extract_detected_variant(perception),
+        vcc_volts=_extract_detected_vcc(perception),
         components=components,
         connections=connections,
         missing_info=missing_info,

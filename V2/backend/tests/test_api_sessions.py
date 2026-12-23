@@ -7,7 +7,7 @@ from PIL import Image
 
 from app.core.config import Settings
 from app.main import create_app
-from app.models.circuit import CircuitModel, ClaimTag, ComponentSpec
+from app.models.circuit import CircuitConnection, CircuitModel, ClaimTag, ComponentSpec
 from app.models.hypothesis import Hypothesis, HypothesisStatus, HypothesisUpdateProposal
 from app.models.perception import CircuitPerceptionResponse, TopologyAssessment
 from app.models.session import TestStep
@@ -66,6 +66,24 @@ class _StubGeminiService:
                     name="C", kind="capacitor", value=10.0, unit="uF",
                     tolerance_pct=10.0, confidence=0.8, tag=ClaimTag.OBSERVED
                 ),
+                ComponentSpec(
+                    name="C2", kind="capacitor", value=10.0, unit="nF",
+                    tolerance_pct=10.0, confidence=0.8, tag=ClaimTag.OBSERVED
+                ),
+            ],
+            connections=[
+                CircuitConnection(from_node="U1.pin_8", to_node="VCC", tag=ClaimTag.OBSERVED),
+                CircuitConnection(from_node="U1.pin_4", to_node="VCC", tag=ClaimTag.OBSERVED),
+                CircuitConnection(from_node="U1.pin_1", to_node="GND", tag=ClaimTag.OBSERVED),
+                CircuitConnection(from_node="RA.terminal_1", to_node="VCC", tag=ClaimTag.OBSERVED),
+                CircuitConnection(from_node="RA.terminal_2", to_node="U1.pin_7", tag=ClaimTag.OBSERVED),
+                CircuitConnection(from_node="U1.pin_2", to_node="U1.pin_6", tag=ClaimTag.OBSERVED),
+                CircuitConnection(from_node="RB.terminal_1", to_node="U1.pin_7", tag=ClaimTag.OBSERVED),
+                CircuitConnection(from_node="RB.terminal_2", to_node="U1.pin_6", tag=ClaimTag.OBSERVED),
+                CircuitConnection(from_node="C.pos", to_node="U1.pin_6", tag=ClaimTag.OBSERVED),
+                CircuitConnection(from_node="C.neg", to_node="GND", tag=ClaimTag.OBSERVED),
+                CircuitConnection(from_node="U1.pin_5", to_node="C2.terminal_1", tag=ClaimTag.OBSERVED),
+                CircuitConnection(from_node="C2.terminal_2", to_node="GND", tag=ClaimTag.OBSERVED),
             ],
             missing_info=["Pin 4 connection obscured"],
             confirmed_by_student=False,
@@ -617,6 +635,185 @@ class TestSessionRecovery(unittest.TestCase):
         self.assertEqual(health_resp.status_code, 200)
         self.assertGreaterEqual(total_elapsed, 0.4)
         self.assertLess(health_elapsed, 0.25)
+
+    def test_ne555_variant_5v_persistence_continuity_and_incomplete_topology_block(self):
+        cfg = _test_settings()
+        store = InMemorySessionStore(ttl_seconds=3600)
+        app = create_app(
+            settings=cfg,
+            store=store,
+            gemini_service=_StubGeminiService(),
+            diagnostic_service=_StubDiagnosticService(),
+        )
+        client = TestClient(app)
+
+        # 1. Create session with specs supplying variant=NE555 and vcc_volts=5.0
+        r_create = client.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "555 not oscillating", "specs": '{"variant":"NE555","vcc_volts":5.0}'},
+        )
+        self.assertEqual(r_create.status_code, 201)
+        sid = r_create.json()["session_id"]
+
+        # Confirm with explicit NE555, 5.0 V, 5% tolerance, and incomplete timing network (missing RB->Pin6)
+        incomplete_model = {
+            "topology": "NE555 astable",
+            "variant": "NE555",
+            "vcc_volts": 5.0,
+            "vcc_tolerance_pct": 5.0,
+            "components": [
+                {"name": "U1", "kind": "IC", "confidence": 1.0, "tag": "OBSERVED"},
+                {"name": "RA", "kind": "resistor", "value": 10.0, "unit": "kOhm", "tolerance_pct": 5.0, "confidence": 1.0, "tag": "OBSERVED"},
+                {"name": "RB", "kind": "resistor", "value": 47.0, "unit": "kOhm", "tolerance_pct": 5.0, "confidence": 1.0, "tag": "OBSERVED"},
+                {"name": "C1", "kind": "capacitor", "value": 10.0, "unit": "uF", "tolerance_pct": 10.0, "confidence": 1.0, "tag": "OBSERVED"},
+                {"name": "C2", "kind": "capacitor", "value": 10.0, "unit": "nF", "tolerance_pct": 10.0, "confidence": 1.0, "tag": "OBSERVED"},
+            ],
+            "connections": [
+                {"from_node": "U1.pin_8", "to_node": "VCC", "tag": "OBSERVED"},
+                {"from_node": "U1.pin_4", "to_node": "VCC", "tag": "OBSERVED"},
+                {"from_node": "U1.pin_1", "to_node": "GND", "tag": "OBSERVED"},
+                {"from_node": "RA.terminal_1", "to_node": "VCC", "tag": "OBSERVED"},
+                {"from_node": "RA.terminal_2", "to_node": "U1.pin_7", "tag": "OBSERVED"},
+                {"from_node": "U1.pin_2", "to_node": "U1.pin_6", "tag": "OBSERVED"},
+                # Intentionally omit RB.terminal_2 -> U1.pin_6 and C1.pos -> U1.pin_6
+                {"from_node": "RB.terminal_1", "to_node": "U1.pin_7", "tag": "OBSERVED"},
+                {"from_node": "C1.neg", "to_node": "GND", "tag": "OBSERVED"},
+                {"from_node": "U1.pin_5", "to_node": "C2.terminal_1", "tag": "OBSERVED"},
+                {"from_node": "C2.terminal_2", "to_node": "GND", "tag": "OBSERVED"},
+            ],
+            "missing_info": [],
+            "confirmed_by_student": False,
+        }
+
+        r_conf = client.post(
+            f"/api/sessions/{sid}/confirm",
+            json={"circuit_model": incomplete_model, "manual_only": True},
+        )
+        self.assertEqual(r_conf.status_code, 200)
+        conf_circuit = r_conf.json()["circuit_model"]
+        self.assertEqual(conf_circuit["variant"], "NE555")
+        self.assertEqual(conf_circuit["vcc_volts"], 5.0)
+        self.assertTrue(conf_circuit["confirmed_by_student"])
+
+        # Verify GET session preserves NE555 and 5.0 V
+        r_get = client.get(f"/api/sessions/{sid}")
+        self.assertEqual(r_get.status_code, 200)
+        self.assertEqual(r_get.json()["confirmed_circuit"]["variant"], "NE555")
+        self.assertEqual(r_get.json()["confirmed_circuit"]["vcc_volts"], 5.0)
+
+        # Incompatible unit for T1 (expected V, sending CONTINUITY) is rejected with HTTP 400
+        r_bad_unit = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={"test_id": "T1", "measured_value": "CONTINUITY", "unit": "CONTINUITY"},
+        )
+        self.assertEqual(r_bad_unit.status_code, 400)
+
+        # Submit T1 (5.0 V) -> MATCH -> T2 (Hz) issued
+        r_obs1 = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={"test_id": "T1", "measured_value": 5.0, "unit": "V"},
+        )
+        self.assertEqual(r_obs1.status_code, 200)
+        self.assertEqual(r_obs1.json()["verdict"]["verdict"], "MATCH")
+
+        # Submit T2 (Hz for RA=10k, RB=47k, C1=10uF -> ~1.3872 Hz) -> MATCH,
+        # but incomplete timing network MUST NOT resolve session!
+        r_obs2 = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={"test_id": "T2", "measured_value": 1.387, "unit": "Hz"},
+        )
+        self.assertEqual(r_obs2.status_code, 200)
+        self.assertEqual(r_obs2.json()["verdict"]["verdict"], "MATCH")
+        self.assertNotEqual(r_obs2.json()["status"], "Resolved")
+
+        # Evidence & report preserve confirmed variant, VCC, and measurements
+        r_rep = client.get(f"/api/sessions/{sid}/report")
+        self.assertEqual(r_rep.status_code, 200)
+        rep = r_rep.json()
+        self.assertFalse(rep["verified"])
+        self.assertEqual(rep["confirmed_circuit"]["variant"], "NE555")
+        self.assertEqual(rep["confirmed_circuit"]["vcc_volts"], 5.0)
+        self.assertEqual(len(rep["measurements"]), 2)
+
+    def test_continuity_test_generation_valid_submission_and_unit_rejection(self):
+        from app.models.diagnostic import InitialDiagnosisResponse, ProposedHypothesis, ProposedTestPlan
+        from app.models.hypothesis import HypothesisStatus
+        from app.services.diagnostic_service import DiagnosticService
+
+        class _ContinuityDiagStub(DiagnosticService):
+            def __init__(self):
+                pass
+
+            def generate_initial_diagnosis(self, *, problem_description, confirmed_circuit):
+                from app.models.hypothesis import Hypothesis
+                from app.services.diagnostic_service import _build_verified_test_step
+
+                hyps = [
+                    Hypothesis(
+                        id="H1",
+                        title="Open trace between U1 Pin 6 and C1 positive terminal",
+                        evidence_summary="Timing node continuity unverified",
+                        tag=ClaimTag.ASSUMED,
+                        status=HypothesisStatus.OPEN,
+                    )
+                ]
+                plan = ProposedTestPlan(
+                    test_id="T1",
+                    objective="Verify continuity between U1 Pin 6 and C1 positive terminal",
+                    instrument="Multimeter (Continuity / Resistance mode, Power OFF)",
+                    test_point="U1 Pin 6 to C1.pos",
+                    procedure=["Power OFF circuit.", "Measure continuity between Pin 6 and C1.pos."],
+                    expected_result="CONTINUITY",
+                    safety="Ensure circuit power is OFF before continuity testing.",
+                    investigates_hypothesis_ids=["H1"],
+                    reason_for_selection="Check timing node connection.",
+                    quantity="continuity",
+                )
+                t1 = _build_verified_test_step(confirmed_circuit, plan, {"H1"})
+                return hyps, t1, "Check continuity first."
+
+            def generate_followup_diagnosis(self, **kwargs):
+                return [], None, "Recorded continuity result."
+
+        cfg = _test_settings()
+        store = InMemorySessionStore(ttl_seconds=3600)
+        app = create_app(
+            settings=cfg,
+            store=store,
+            gemini_service=_StubGeminiService(),
+            diagnostic_service=_ContinuityDiagStub(),
+        )
+        client = TestClient(app)
+
+        r_create = client.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Check continuity"},
+        )
+        sid = r_create.json()["session_id"]
+        r_conf = client.post(
+            f"/api/sessions/{sid}/confirm",
+            json={"circuit_model": r_create.json()["circuit_model"]},
+        )
+        self.assertEqual(r_conf.status_code, 200)
+        self.assertEqual(r_conf.json()["first_test"]["expected_unit"], "CONTINUITY")
+
+        # Submitting V for a CONTINUITY test is rejected (HTTP 400)
+        r_bad = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={"test_id": "T1", "measured_value": 5.0, "unit": "V"},
+        )
+        self.assertEqual(r_bad.status_code, 400)
+
+        # Submitting valid CONTINUITY succeeds with MATCH and preserves evidence
+        r_ok = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={"test_id": "T1", "measured_value": "CONTINUITY", "unit": "CONTINUITY"},
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertEqual(r_ok.json()["verdict"]["verdict"], "MATCH")
+        self.assertEqual(r_ok.json()["observation"]["measurement"]["unit"], "CONTINUITY")
 
 
 

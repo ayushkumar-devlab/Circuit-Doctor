@@ -104,6 +104,48 @@ def normalize_current_ma(value: Optional[float], unit: Optional[str]) -> float:
     )
 
 
+_CONTINUITY_CONNECTED_VALUES: frozenset[str] = frozenset(
+    {"CONTINUITY", "CONNECTED", "BEEP", "SHORT", "PASS"}
+)
+_CONTINUITY_OPEN_VALUES: frozenset[str] = frozenset(
+    {"OPEN", "OL", "NO_CONTINUITY", "DISCONNECTED", "FAIL"}
+)
+
+
+def canonical_unit_group(unit: str) -> str:
+    """Return canonical unit family for compatibility checking."""
+    u = unit.strip()
+    u_lower = u.lower()
+    if u in (MeasurementUnit.HIGH.value, MeasurementUnit.LOW.value) or u_lower in (
+        "high",
+        "low",
+    ):
+        return "LOGIC"
+    if u_lower == "continuity":
+        return MeasurementUnit.CONTINUITY.value
+    if u_lower in _FREQUENCY_FACTORS:
+        return MeasurementUnit.HZ.value
+    if u_lower in _VOLTAGE_FACTORS:
+        return MeasurementUnit.V.value
+    if u_lower in _CURRENT_FACTORS:
+        return MeasurementUnit.MA.value
+    if u_lower in _RESISTANCE_FACTORS:
+        return MeasurementUnit.OHM.value
+    raise ValueError(f"Unsupported measurement unit: '{unit}'.")
+
+
+def are_measurement_units_compatible(
+    expected_unit: Optional[str], measured_unit: Optional[str]
+) -> bool:
+    """Return True if measured_unit belongs to the same physical unit family as expected_unit."""
+    if expected_unit is None or measured_unit is None:
+        return False
+    try:
+        return canonical_unit_group(expected_unit) == canonical_unit_group(measured_unit)
+    except ValueError:
+        return False
+
+
 def _canonicalize_pair(
     value: Optional[Union[float, str]],
     unit: str,
@@ -129,6 +171,20 @@ def _canonicalize_pair(
                 )
         return canon_logic, "LOGIC"
 
+    if u_lower == "continuity":
+        if value is None:
+            return "CONTINUITY", MeasurementUnit.CONTINUITY.value
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise ValueError(
+                f"Continuity unit '{unit}' requires 'CONTINUITY'/'CONNECTED' or 'OPEN', got {value!r}."
+            )
+        val_upper = value.strip().upper().replace(" ", "_")
+        if val_upper in _CONTINUITY_CONNECTED_VALUES:
+            return "CONTINUITY", MeasurementUnit.CONTINUITY.value
+        if val_upper in _CONTINUITY_OPEN_VALUES:
+            return "OPEN", MeasurementUnit.CONTINUITY.value
+        raise ValueError(f"Unsupported continuity value: {value!r}.")
+
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise ValueError(f"Numeric value required for unit '{unit}', got {value!r}.")
     if not math.isfinite(value):
@@ -140,6 +196,8 @@ def _canonicalize_pair(
         return normalize_voltage_v(float(value), u), MeasurementUnit.V.value
     if u_lower in _CURRENT_FACTORS:
         return normalize_current_ma(float(value), u), MeasurementUnit.MA.value
+    if u_lower in _RESISTANCE_FACTORS:
+        return normalize_resistance_ohm(float(value), u), MeasurementUnit.OHM.value
 
     raise ValueError(f"Unsupported measurement unit: '{unit}'.")
 
@@ -234,24 +292,30 @@ def compare_measurement(
             ),
         )
 
-    # Logic-level comparison (HIGH / LOW)
-    if exp_canon_unit == "LOGIC":
+    # Logic-level comparison (HIGH / LOW) or Continuity comparison (CONTINUITY / OPEN)
+    if exp_canon_unit in ("LOGIC", MeasurementUnit.CONTINUITY.value):
         matched = exp_canon == meas_canon
+        label = "Logic state" if exp_canon_unit == "LOGIC" else "Continuity state"
+        just = (
+            "Exact discrete logic state comparison."
+            if exp_canon_unit == "LOGIC"
+            else "Exact discrete continuity state comparison."
+        )
         return ComparisonVerdict(
             verdict_id=verdict_id,
             verdict=VerdictType.MATCH if matched else VerdictType.MISMATCH,
             expected_value=exp_canon,
-            expected_unit="LOGIC",
+            expected_unit=exp_canon_unit,
             measured_value=meas_canon,
-            measured_unit="LOGIC",
+            measured_unit=meas_canon_unit,
             tolerance_abs=0.0,
             tolerance_pct=0.0,
-            tolerance_justification="Exact discrete logic state comparison.",
+            tolerance_justification=just,
             within_tolerance=matched,
             reasoning=(
-                f"Logic state {meas_canon} matches expected {exp_canon}."
+                f"{label} {meas_canon} matches expected {exp_canon}."
                 if matched
-                else f"Logic state {meas_canon} does not match expected {exp_canon}."
+                else f"{label} {meas_canon} does not match expected {exp_canon}."
             ),
         )
 

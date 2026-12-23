@@ -20,7 +20,16 @@ export type CircuitSource = 'ai_perceived' | 'student_manual'
 
 export type HypothesisStatus = 'open' | 'supported' | 'weakened' | 'eliminated'
 
-export type MeasurementUnit = 'V' | 'mA' | 'Hz' | 'HIGH' | 'LOW'
+export type MeasurementUnit =
+  | 'V'
+  | 'mA'
+  | 'Hz'
+  | 'Ohm'
+  | 'kOhm'
+  | 'MOhm'
+  | 'CONTINUITY'
+  | 'HIGH'
+  | 'LOW'
 
 export type VerdictType = 'MATCH' | 'MISMATCH' | 'INCONCLUSIVE'
 

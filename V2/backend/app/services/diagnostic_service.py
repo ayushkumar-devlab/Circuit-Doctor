@@ -28,6 +28,7 @@ from app.reference_packs.ne555_astable import (
     NE555_PINS,
     calculate_ne555_astable,
     expected_pin_voltage_astable,
+    validate_ne555_astable_connections,
 )
 from app.services.analyser import normalize_capacitance_f, normalize_resistance_ohm
 from app.services.gemini_service import (
@@ -76,6 +77,10 @@ def _extract_ne555_reference_facts(circuit: CircuitModel) -> Optional[str]:
             pin_expectations[str(p)] = {"expected_v": val, "note": note}
         facts["expected_dc_pin_voltages"] = pin_expectations
 
+    facts["connection_validation"] = validate_ne555_astable_connections(
+        circuit
+    ).model_dump(mode="json")
+
     return json.dumps(facts, indent=2)
 
 
@@ -92,13 +97,35 @@ def _resolve_supply_tolerance_pct(circuit: CircuitModel) -> Optional[float]:
     return None
 
 
+def _infer_non_numeric_or_unit_expectation(
+    plan: ProposedTestPlan,
+) -> Optional[tuple[str, Optional[float], Optional[str], Optional[float], Optional[float], Optional[float], Optional[str]]]:
+    """Infer unit/expectation for continuity, resistance, or current tests without fabricating values."""
+    q = (plan.quantity or "").strip().lower()
+    obj = plan.objective.strip().lower()
+    inst = plan.instrument.strip().lower()
+    combined = f"{q} {obj} {inst}"
+
+    if "continuity" in combined:
+        return "CONTINUITY", None, "CONTINUITY", None, None, 0.0, "Discrete continuity check."
+    if q in ("resistance", "ohm", "ohms") or "resistance" in inst or "ohm" in q:
+        return "Unknown", None, "Ohm", None, None, None, None
+    if q in ("current", "ma", "a") or "ammeter" in inst or "current" in q:
+        return "Unknown", None, "mA", None, None, None, None
+    return None
+
+
 def _compute_backend_test_expectation(
     circuit: CircuitModel,
     plan: ProposedTestPlan,
 ) -> tuple[str, Optional[float], Optional[str], Optional[float], Optional[float], Optional[float], Optional[str]]:
     """Derive deterministic expected value and tolerance strictly from verified backend packs."""
+    inferred = _infer_non_numeric_or_unit_expectation(plan)
+    if inferred is not None and inferred[2] == "CONTINUITY":
+        return inferred
+
     if not _is_ne555_astable(circuit):
-        return "Unknown", None, None, None, None, None, None
+        return inferred if inferred is not None else ("Unknown", None, None, None, None, None, None)
 
     # 1. Pin DC voltage expectation when pin_number is specified, VCC is known, and supply tolerance is explicitly justified
     if plan.pin_number is not None and plan.pin_number in NE555_PINS and circuit.vcc_volts is not None:
@@ -148,7 +175,7 @@ def _compute_backend_test_expectation(
             except ValueError:
                 pass
 
-    return "Unknown", None, None, None, None, None, None
+    return inferred if inferred is not None else ("Unknown", None, None, None, None, None, None)
 
 
 def _build_verified_test_step(

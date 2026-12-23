@@ -1,7 +1,9 @@
 import math
+import re
 from typing import Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from app.models.circuit import CircuitModel, ClaimTag
 from app.reference_packs.base import (
     AstableTimingResult,
     DatasheetReference,
@@ -239,4 +241,293 @@ def expected_pin_voltage_astable(
     return None, (
         f"Pin {pin_number} ({NE555_PINS[pin_number].name}) depends on timing or circuit conditions in astable mode; "
         "do not use a single DC voltage expectation."
+    )
+
+
+class NE555TopologyValidationResult(BaseModel):
+    """Deterministic validation result for standard NE555 astable connections."""
+
+    topology_verified: bool
+    missing_connections: list[str] = Field(default_factory=list)
+    incorrect_connections: list[str] = Field(default_factory=list)
+    ambiguous_connections: list[str] = Field(default_factory=list)
+    observed_connections: list[str] = Field(default_factory=list)
+    assumed_connections: list[str] = Field(default_factory=list)
+    confirmed_connections: list[str] = Field(default_factory=list)
+
+
+_VCC_NAMES: frozenset[str] = frozenset({"VCC", "VDD", "SUPPLY", "PSU", "BATTERY"})
+_GND_NAMES: frozenset[str] = frozenset({"GND", "VSS", "0V", "GROUND"})
+_PASSIVE_TERMINAL_1: frozenset[str] = frozenset(
+    {"1", "T1", "P1", "TERMINAL_1", "TERMINAL1", "A", "LEFT", "LEAD_1", "LEAD1", "POS", "PLUS", "+", "ANODE"}
+)
+_PASSIVE_TERMINAL_2: frozenset[str] = frozenset(
+    {"2", "T2", "P2", "TERMINAL_2", "TERMINAL2", "B", "RIGHT", "LEAD_2", "LEAD2", "NEG", "MINUS", "-", "CATHODE"}
+)
+_POLARIZED_POS: frozenset[str] = frozenset({"POS", "PLUS", "+", "ANODE"})
+_POLARIZED_NEG: frozenset[str] = frozenset({"NEG", "MINUS", "-", "CATHODE"})
+
+
+def _identify_ne555_components(
+    circuit: CircuitModel,
+) -> tuple[str, Optional[str], Optional[str], Optional[str], Optional[str]]:
+    """Return canonical component IDs (ic_id, ra_id, rb_id, c1_id, c2_id)."""
+    ic_id = "U1"
+    for comp in circuit.components:
+        kind_l = comp.kind.strip().lower()
+        name_u = comp.name.strip().upper()
+        if "555" in kind_l or "555" in name_u or kind_l in ("ic", "timer"):
+            ic_id = comp.name.strip()
+            break
+
+    by_upper = {c.name.strip().upper(): c.name.strip() for c in circuit.components}
+    ra_id = by_upper.get("RA") or by_upper.get("R1")
+    rb_id = by_upper.get("RB") or by_upper.get("R2")
+    c1_id = by_upper.get("C1") or by_upper.get("C")
+    c2_id = by_upper.get("C2")
+    return ic_id, ra_id, rb_id, c1_id, c2_id
+
+
+def _canonicalize_terminal(
+    raw_node: str,
+    *,
+    ic_id: str,
+    passive_ids: set[str],
+) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """Parse an endpoint into (canonical_node, component_role, polarity_tag).
+
+    Returns (None, None, reason) if the endpoint lacks an unambiguous terminal.
+    """
+    node = raw_node.strip()
+    if not node:
+        return None, None, "Empty connection endpoint."
+
+    if "." not in node:
+        up = node.upper()
+        if up in _VCC_NAMES:
+            return "VCC", "SUPPLY", None
+        if up in _GND_NAMES:
+            return "GND", "GND", None
+        return None, None, f"Ambiguous endpoint '{node}' must specify an explicit terminal (e.g., '{node}.terminal_1')."
+
+    comp_part, term_part = (p.strip() for p in node.split(".", 1))
+    comp_up = comp_part.upper()
+    term_up = term_part.upper()
+
+    if not term_part:
+        return None, None, f"Ambiguous endpoint '{node}' has an empty terminal."
+
+    if comp_up in _VCC_NAMES:
+        if term_up in ("POS", "PLUS", "+", "OUT", "VCC", "V+", "1", "TERMINAL_1"):
+            return "VCC", "SUPPLY", None
+        if term_up in ("NEG", "MINUS", "-", "GND", "0V"):
+            return "GND", "GND", None
+        return f"VCC.{term_up}", "SUPPLY", None
+
+    if comp_up in _GND_NAMES:
+        return "GND", "GND", None
+
+    if comp_up == ic_id.upper():
+        m = re.fullmatch(r"(?:PIN_?)?([1-8])", term_up)
+        if not m:
+            return None, None, f"Unrecognized IC pin terminal '{node}' (expected pin_1..pin_8)."
+        return f"{ic_id.upper()}.PIN_{m.group(1)}", "IC", None
+
+    if comp_up in passive_ids:
+        if term_up in _PASSIVE_TERMINAL_1:
+            pol = "POS" if term_up in _POLARIZED_POS else None
+            return f"{comp_up}.T1", comp_up, pol
+        if term_up in _PASSIVE_TERMINAL_2:
+            pol = "NEG" if term_up in _POLARIZED_NEG else None
+            return f"{comp_up}.T2", comp_up, pol
+        return None, None, f"Ambiguous passive terminal '{node}' (use terminal_1/terminal_2 or pos/neg)."
+
+    return f"{comp_up}.{term_up}", comp_up, None
+
+
+def validate_ne555_astable_connections(
+    circuit: CircuitModel,
+) -> NE555TopologyValidationResult:
+    """Deterministically validate standard NE555 astable connections over explicit terminals."""
+    ic_id, ra_id, rb_id, c1_id, c2_id = _identify_ne555_components(circuit)
+    passive_ids = {
+        p.upper() for p in (ra_id, rb_id, c1_id, c2_id) if p is not None
+    }
+
+    observed_conns: list[str] = []
+    assumed_conns: list[str] = []
+    confirmed_conns: list[str] = []
+    ambiguous_conns: list[str] = []
+    incorrect_conns: list[str] = []
+    missing_conns: list[str] = []
+
+    parent: dict[str, str] = {}
+    polarity_nodes: dict[str, set[str]] = {}
+
+    def find(x: str) -> str:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: str, b: str) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    def same_net(a: str, b: str) -> bool:
+        return find(a) == find(b)
+
+    for conn in circuit.connections:
+        desc = f"{conn.from_node} -> {conn.to_node}"
+        if conn.tag == ClaimTag.ASSUMED:
+            assumed_conns.append(desc)
+        elif conn.tag == ClaimTag.OBSERVED:
+            observed_conns.append(desc)
+
+        if circuit.confirmed_by_student and conn.tag != ClaimTag.ASSUMED:
+            confirmed_conns.append(desc)
+
+        src_canon, _, src_pol = _canonicalize_terminal(
+            conn.from_node, ic_id=ic_id, passive_ids=passive_ids
+        )
+        dst_canon, _, dst_pol = _canonicalize_terminal(
+            conn.to_node, ic_id=ic_id, passive_ids=passive_ids
+        )
+
+        if src_canon is None:
+            ambiguous_conns.append(src_pol or f"Ambiguous connection source '{conn.from_node}'.")
+            continue
+        if dst_canon is None:
+            ambiguous_conns.append(dst_pol or f"Ambiguous connection destination '{conn.to_node}'.")
+            continue
+
+        if src_pol in ("POS", "NEG"):
+            polarity_nodes.setdefault(src_canon, set()).add(src_pol)
+        if dst_pol in ("POS", "NEG"):
+            polarity_nodes.setdefault(dst_canon, set()).add(dst_pol)
+
+        union(src_canon, dst_canon)
+
+    ic_up = ic_id.upper()
+    pin1 = f"{ic_up}.PIN_1"
+    pin2 = f"{ic_up}.PIN_2"
+    pin4 = f"{ic_up}.PIN_4"
+    pin5 = f"{ic_up}.PIN_5"
+    pin6 = f"{ic_up}.PIN_6"
+    pin7 = f"{ic_up}.PIN_7"
+    pin8 = f"{ic_up}.PIN_8"
+
+    # Incorrect connection checks
+    if same_net("VCC", "GND"):
+        incorrect_conns.append("Direct short between VCC and GND.")
+    if same_net(pin1, "VCC"):
+        incorrect_conns.append("Pin 1 (GND) is connected to VCC.")
+    if same_net(pin8, "GND"):
+        incorrect_conns.append("Pin 8 (VCC) is connected to GND.")
+    if same_net(pin4, "GND"):
+        incorrect_conns.append("Pin 4 (RESET) is tied to GND instead of VCC.")
+    if same_net(pin7, "VCC") or same_net(pin7, "GND"):
+        incorrect_conns.append("Pin 7 (DISCH) is shorted directly to a supply rail.")
+    if same_net(pin2, "VCC") or same_net(pin2, "GND"):
+        incorrect_conns.append("Pin 2 (TRIG) is shorted directly to a supply rail.")
+    if same_net(pin6, "VCC") or same_net(pin6, "GND"):
+        incorrect_conns.append("Pin 6 (THRES) is shorted directly to a supply rail.")
+
+    for comp_id in (ra_id, rb_id, c1_id, c2_id):
+        if comp_id is not None:
+            t1 = f"{comp_id.upper()}.T1"
+            t2 = f"{comp_id.upper()}.T2"
+            if same_net(t1, t2):
+                incorrect_conns.append(f"Component {comp_id} has both terminals shorted to the same node.")
+
+    # Helper to check a 2-terminal passive bridges net_a and net_b
+    def bridges(comp_id: Optional[str], net_a: str, net_b: str) -> tuple[bool, Optional[str], Optional[str]]:
+        if comp_id is None:
+            return False, None, None
+        t1 = f"{comp_id.upper()}.T1"
+        t2 = f"{comp_id.upper()}.T2"
+        if same_net(t1, net_a) and same_net(t2, net_b):
+            return True, t1, t2
+        if same_net(t1, net_b) and same_net(t2, net_a):
+            return True, t2, t1
+        return False, None, None
+
+    # Check 8 standard NE555 astable connections
+    if not same_net(pin8, "VCC"):
+        missing_conns.append("Missing connection: Pin 8 (VCC) -> VCC.")
+    if not same_net(pin4, "VCC"):
+        missing_conns.append("Missing connection: Pin 4 (RESET) -> VCC.")
+    if not same_net(pin1, "GND"):
+        missing_conns.append("Missing connection: Pin 1 (GND) -> GND.")
+
+    if ra_id is None:
+        missing_conns.append("Missing component/connection: RA between VCC and Pin 7 (DISCH).")
+    else:
+        ok_ra, _, _ = bridges(ra_id, "VCC", pin7)
+        if not ok_ra:
+            missing_conns.append(f"Missing connection: {ra_id} between VCC and Pin 7 (DISCH).")
+
+    pin2_6_tied = same_net(pin2, pin6)
+    if not pin2_6_tied:
+        missing_conns.append("Missing connection: Pin 2 (TRIG) tied to Pin 6 (THRES).")
+
+    if rb_id is None:
+        missing_conns.append("Missing component/connection: RB between Pin 7 (DISCH) and Pin 2/Pin 6 node.")
+    else:
+        ok_rb_6, _, _ = bridges(rb_id, pin7, pin6)
+        ok_rb_2, _, _ = bridges(rb_id, pin7, pin2)
+        if not (ok_rb_6 or ok_rb_2):
+            missing_conns.append(
+                f"Missing connection: {rb_id} between Pin 7 (DISCH) and the combined Pin 2/Pin 6 node."
+            )
+
+    if c1_id is None:
+        missing_conns.append("Missing component/connection: C1 between Pin 2/Pin 6 node and GND.")
+    else:
+        ok_c1_6, node_high, node_low = bridges(c1_id, pin6, "GND")
+        if not ok_c1_6:
+            ok_c1_2, node_high, node_low = bridges(c1_id, pin2, "GND")
+            ok_c1 = ok_c1_2
+        else:
+            ok_c1 = True
+        if not ok_c1:
+            missing_conns.append(
+                f"Missing connection: {c1_id} between the combined Pin 2/Pin 6 node and GND."
+            )
+        elif node_high and node_low:
+            if "NEG" in polarity_nodes.get(node_high, set()) or "POS" in polarity_nodes.get(node_low, set()):
+                incorrect_conns.append(
+                    f"Reversed polarity on {c1_id}: negative terminal must connect to GND and positive terminal to Pin 2/Pin 6."
+                )
+
+    if c2_id is None:
+        missing_conns.append("Missing component/connection: Pin 5 (CONT) -> C2 -> GND.")
+    else:
+        ok_c2, c2_high, c2_low = bridges(c2_id, pin5, "GND")
+        if not ok_c2:
+            missing_conns.append(f"Missing connection: {c2_id} between Pin 5 (CONT) and GND.")
+        elif c2_high and c2_low:
+            if "NEG" in polarity_nodes.get(c2_high, set()) or "POS" in polarity_nodes.get(c2_low, set()):
+                incorrect_conns.append(
+                    f"Reversed polarity on {c2_id}: negative terminal must connect to GND."
+                )
+
+    verified = (
+        circuit.confirmed_by_student
+        and len(missing_conns) == 0
+        and len(incorrect_conns) == 0
+        and len(ambiguous_conns) == 0
+        and len(assumed_conns) == 0
+    )
+
+    return NE555TopologyValidationResult(
+        topology_verified=verified,
+        missing_connections=missing_conns,
+        incorrect_connections=incorrect_conns,
+        ambiguous_connections=ambiguous_conns,
+        observed_connections=observed_conns,
+        assumed_connections=assumed_conns,
+        confirmed_connections=confirmed_conns,
     )
