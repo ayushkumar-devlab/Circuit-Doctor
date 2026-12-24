@@ -105,3 +105,34 @@ Then open `http://127.0.0.1:8080/` and verify `http://127.0.0.1:8080/health`.
 - `ai_usage_daily`: Atomic global (`YYYY-MM-DD`, default `MAX_DAILY_AI_REQUESTS=30`) and per-user (`YYYY-MM-DD__user__<hash>`, default `MAX_USER_DAILY_AI_REQUESTS=10`) daily AI quota documents updated in a single Firestore transaction.
 - `ai_rate_limits`: Fixed-window per-user rate-limit documents for expensive AI endpoints (`create_session`, `retry_perception`, `confirm_session`, `submit_observation`) with `expires_at` (enable Firestore TTL policy on `expires_at`).
 - **Cloud Run Service Account IAM**: Grant only `roles/datastore.user` (Firestore) and `roles/secretmanager.secretAccessor` (for `GEMINI_API_KEY` stored in Secret Manager). Configure `--max-instances`, `--concurrency`, and GCP billing alerts before inviting beta testers.
+
+## 6. Playwright Browser Tests
+
+The browser tests run the frontend against a test-only FastAPI app backed by a
+fresh SQLite database in the operating system's temporary directory. They do
+not use the normal V2 session database, call Gemini or Groq, or require API
+keys. The test-only app and seed route live under `backend/tests` and are not
+copied into the production container.
+
+From PowerShell:
+
+```powershell
+Set-Location "D:\Circuit Doc\V2"
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+$env:PYTHON = (Resolve-Path .\.venv\Scripts\python.exe).Path
+
+Set-Location frontend
+npm.cmd ci
+npx.cmd playwright install chromium
+npm.cmd run test:e2e
+```
+
+For later runs, with the Python and frontend dependencies already installed:
+
+```powershell
+Set-Location "D:\Circuit Doc\V2"
+$env:PYTHON = (Resolve-Path .\.venv\Scripts\python.exe).Path
+Set-Location frontend
+npm.cmd run test:e2e
+```
