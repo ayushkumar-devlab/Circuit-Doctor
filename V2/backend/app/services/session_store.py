@@ -1,7 +1,10 @@
+import contextlib
 import json
 import secrets
+import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Optional, Protocol
 
 from pydantic import ValidationError
@@ -261,10 +264,165 @@ class FirestoreSessionStore:
         return updated
 
 
+class SqliteSessionStore:
+    """Thread-safe SQLite-backed persistent session store for local deployments."""
+
+    def __init__(self, db_path: str, ttl_seconds: int = 86400) -> None:
+        self._db_path = db_path
+        self._ttl_seconds = max(1, ttl_seconds)
+        self._lock = threading.Lock()
+        try:
+            Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS sessions (
+                        session_id TEXT PRIMARY KEY,
+                        version INTEGER NOT NULL,
+                        payload TEXT NOT NULL,
+                        expires_at TEXT NOT NULL
+                    )
+                    """
+                )
+                conn.commit()
+        except Exception as exc:
+            raise SessionStoreUnavailableError(
+                f"SQLite session store is unavailable: {type(exc).__name__}"
+            ) from exc
+
+    @contextlib.contextmanager
+    def _connect(self):
+        conn = sqlite3.connect(self._db_path, timeout=10.0)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            yield conn
+        finally:
+            conn.close()
+
+    def create(self, session: DiagnosticSession) -> DiagnosticSession:
+        now = datetime.now(timezone.utc)
+        stored = session.model_copy(
+            update={"created_at": now, "updated_at": now, "version": 1}
+        )
+        expires_at = (now + timedelta(seconds=self._ttl_seconds)).isoformat()
+        payload = stored.model_dump_json()
+
+        with self._lock:
+            try:
+                with self._connect() as conn:
+                    existing = conn.execute(
+                        "SELECT 1 FROM sessions WHERE session_id = ?",
+                        (stored.session_id,),
+                    ).fetchone()
+                    if existing is not None:
+                        raise SessionConflictError(
+                            f"Session '{stored.session_id}' already exists."
+                        )
+                    conn.execute(
+                        "INSERT INTO sessions (session_id, version, payload, expires_at) VALUES (?, ?, ?, ?)",
+                        (stored.session_id, 1, payload, expires_at),
+                    )
+                    conn.commit()
+            except SessionStoreError:
+                raise
+            except Exception as exc:
+                raise SessionStoreUnavailableError(
+                    f"Failed to create session in SQLite: {type(exc).__name__}"
+                ) from exc
+
+        return DiagnosticSession.model_validate_json(payload)
+
+    def get(self, session_id: str) -> DiagnosticSession:
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            try:
+                with self._connect() as conn:
+                    row = conn.execute(
+                        "SELECT payload, expires_at FROM sessions WHERE session_id = ?",
+                        (session_id,),
+                    ).fetchone()
+                    if row is None:
+                        raise SessionNotFoundError("Session not found.")
+                    payload, expires_raw = row
+                    expires_at = datetime.fromisoformat(expires_raw)
+                    if expires_at.tzinfo is None:
+                        expires_at = expires_at.replace(tzinfo=timezone.utc)
+                    if now >= expires_at:
+                        conn.execute(
+                            "DELETE FROM sessions WHERE session_id = ?",
+                            (session_id,),
+                        )
+                        conn.commit()
+                        raise SessionExpiredError("Session has expired.")
+            except SessionStoreError:
+                raise
+            except Exception as exc:
+                raise SessionStoreUnavailableError(
+                    f"Failed to load session from SQLite: {type(exc).__name__}"
+                ) from exc
+
+        return DiagnosticSession.model_validate_json(payload)
+
+    def update(
+        self, session: DiagnosticSession, expected_version: int
+    ) -> DiagnosticSession:
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            try:
+                with self._connect() as conn:
+                    row = conn.execute(
+                        "SELECT version, expires_at FROM sessions WHERE session_id = ?",
+                        (session.session_id,),
+                    ).fetchone()
+                    if row is None:
+                        raise SessionNotFoundError("Session not found.")
+                    current_version, expires_raw = row
+                    expires_at = datetime.fromisoformat(expires_raw)
+                    if expires_at.tzinfo is None:
+                        expires_at = expires_at.replace(tzinfo=timezone.utc)
+                    if now >= expires_at:
+                        conn.execute(
+                            "DELETE FROM sessions WHERE session_id = ?",
+                            (session.session_id,),
+                        )
+                        conn.commit()
+                        raise SessionExpiredError("Session has expired.")
+                    if current_version != expected_version:
+                        raise SessionConflictError(
+                            f"Concurrent session update conflict (expected version {expected_version}, "
+                            f"found {current_version})."
+                        )
+
+                    new_version = expected_version + 1
+                    updated = session.model_copy(
+                        update={"version": new_version, "updated_at": now}
+                    )
+                    new_payload = updated.model_dump_json()
+                    new_expires = (now + timedelta(seconds=self._ttl_seconds)).isoformat()
+                    conn.execute(
+                        "UPDATE sessions SET version = ?, payload = ?, expires_at = ? WHERE session_id = ?",
+                        (new_version, new_payload, new_expires, session.session_id),
+                    )
+                    conn.commit()
+            except SessionStoreError:
+                raise
+            except Exception as exc:
+                raise SessionStoreUnavailableError(
+                    f"Failed to update session in SQLite: {type(exc).__name__}"
+                ) from exc
+
+        return DiagnosticSession.model_validate_json(new_payload)
+
+
 def create_session_store(settings: Settings) -> SessionStore:
     """Create the configured session store without silently falling back on Firestore errors."""
     if settings.session_store == "memory":
         return InMemorySessionStore(ttl_seconds=settings.session_ttl_seconds)
+    if settings.session_store == "sqlite":
+        return SqliteSessionStore(
+            db_path=settings.sqlite_db_path,
+            ttl_seconds=settings.session_ttl_seconds,
+        )
     if settings.session_store == "firestore":
         return FirestoreSessionStore(
             collection_name=settings.firestore_collection,
@@ -272,5 +430,5 @@ def create_session_store(settings: Settings) -> SessionStore:
             max_doc_bytes=settings.max_session_doc_bytes,
         )
     raise ValueError(
-        f"Unsupported SESSION_STORE '{settings.session_store}'. Expected 'memory' or 'firestore'."
+        f"Unsupported SESSION_STORE '{settings.session_store}'. Expected 'memory', 'sqlite', or 'firestore'."
     )

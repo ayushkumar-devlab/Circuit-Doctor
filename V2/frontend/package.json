@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "node --test src/utils/formatters.test.ts src/utils/validation.test.ts src/utils/recovery.test.ts src/services/api.test.ts",
+    "test": "node --test src/utils/formatters.test.ts src/utils/validation.test.ts src/utils/recovery.test.ts src/utils/templates.test.ts src/services/api.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

@@ -323,7 +323,7 @@ def create_usage_tracker(
 ) -> AIUsageTracker | FirestoreDailyUsageTracker:
     """Create the configured daily AI usage tracker without falling back on Firestore errors."""
     max_user = getattr(settings, "max_user_daily_ai_requests", 10)
-    if settings.session_store == "memory":
+    if settings.session_store in ("memory", "sqlite"):
         return AIUsageTracker(
             max_daily_requests=settings.max_daily_ai_requests,
             max_user_daily_requests=max_user,

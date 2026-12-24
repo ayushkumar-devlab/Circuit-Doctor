@@ -1,5 +1,6 @@
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 
@@ -41,7 +42,10 @@ class Settings:
     max_image_bytes: int = 10 * 1024 * 1024
     max_image_pixels: int = 4_000_000
     max_image_dimension: int = 4096
-    session_store: str = "memory"
+    session_store: str = "sqlite"
+    sqlite_db_path: str = str(
+        Path(__file__).resolve().parent.parent.parent / "data" / "circuit_doc_sessions.db"
+    )
     firestore_collection: str = "circuit_doc_sessions"
     ai_usage_collection: str = "ai_usage_daily"
     ai_rate_limit_collection: str = "ai_rate_limits"
@@ -90,7 +94,15 @@ def get_settings() -> Settings:
         max_image_bytes=int(os.getenv("MAX_IMAGE_BYTES", str(10 * 1024 * 1024))),
         max_image_pixels=int(os.getenv("MAX_IMAGE_PIXELS", "4000000")),
         max_image_dimension=int(os.getenv("MAX_IMAGE_DIMENSION", "4096")),
-        session_store=os.getenv("SESSION_STORE", "memory").strip().lower(),
+        session_store=os.getenv("SESSION_STORE", "sqlite").strip().lower(),
+        sqlite_db_path=os.getenv(
+            "SQLITE_DB_PATH",
+            str(
+                Path(__file__).resolve().parent.parent.parent
+                / "data"
+                / "circuit_doc_sessions.db"
+            ),
+        ),
         firestore_collection=os.getenv("FIRESTORE_COLLECTION", "circuit_doc_sessions"),
         ai_usage_collection=os.getenv("AI_USAGE_COLLECTION", "ai_usage_daily"),
         ai_rate_limit_collection=os.getenv("AI_RATE_LIMIT_COLLECTION", "ai_rate_limits"),

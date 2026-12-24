@@ -8,6 +8,7 @@ import type {
   CreateSessionResponse,
 } from '../types/api'
 import { formatApiErrorMessage } from '../utils/errors'
+import { NE555_ASTABLE_EXAMPLE_TEMPLATE } from '../utils/templates'
 
 interface ManualCircuitFormProps {
   sessionId: string
@@ -72,8 +73,24 @@ export function ManualCircuitForm({
     { from_node: 'U1.pin_8', to_node: 'VCC', tag: 'STUDENT_ENTERED', notes: '' },
   ])
   const [missingNotes, setMissingNotes] = useState('')
+  const [templateLoaded, setTemplateLoaded] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const handleLoadExample = () => {
+    setError(null)
+    setTopology(NE555_ASTABLE_EXAMPLE_TEMPLATE.topology)
+    setVariant(NE555_ASTABLE_EXAMPLE_TEMPLATE.variant)
+    setVccVolts(String(NE555_ASTABLE_EXAMPLE_TEMPLATE.vcc_volts))
+    setVccTolerancePct(
+      NE555_ASTABLE_EXAMPLE_TEMPLATE.vcc_tolerance_pct !== null
+        ? String(NE555_ASTABLE_EXAMPLE_TEMPLATE.vcc_tolerance_pct)
+        : ''
+    )
+    setComponents(structuredClone(NE555_ASTABLE_EXAMPLE_TEMPLATE.components))
+    setConnections(structuredClone(NE555_ASTABLE_EXAMPLE_TEMPLATE.connections))
+    setTemplateLoaded(true)
+  }
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -137,15 +154,36 @@ export function ManualCircuitForm({
             (or <span className="font-mono text-warning">ASSUMED</span> when marked uncertain).
           </p>
         </div>
-        <button
-          type="button"
-          disabled={submitting}
-          onClick={onCancel}
-          className="px-2.5 py-1 text-xs border border-border text-text-muted hover:text-text rounded-sm disabled:opacity-50"
-        >
-          Back to Image Retry
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={handleLoadExample}
+            className="px-2.5 py-1 text-xs border border-primary text-primary hover:bg-primary/10 rounded-sm font-semibold disabled:opacity-50"
+          >
+            Load Example Circuit
+          </button>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onCancel}
+            className="px-2.5 py-1 text-xs border border-border text-text-muted hover:text-text rounded-sm disabled:opacity-50"
+          >
+            Back to Image Retry
+          </button>
+        </div>
       </div>
+
+      {templateLoaded && (
+        <div
+          role="status"
+          className="border border-primary/50 bg-primary/10 px-3 py-2 rounded-sm text-xs text-text"
+        >
+          <strong className="text-primary">Example Circuit Loaded (Student-Editable):</strong>{' '}
+          NE555 Astable (5 V, RA=10 kOhm, RB=47 kOhm, C1=10 uF, C2=10 nF, 12 connections).
+          Review and edit any value or connection to match your actual circuit before submitting.
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div>

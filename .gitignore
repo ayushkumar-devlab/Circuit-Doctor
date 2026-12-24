@@ -26,3 +26,6 @@ htmlcov/
 
 # TypeScript build cache
 *.tsbuildinfo
+
+# Local V2 session database
+V2/backend/data/

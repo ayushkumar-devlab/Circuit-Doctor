@@ -140,7 +140,7 @@ class FirestoreRateLimiter:
 
 def create_rate_limiter(settings: Settings, store: Optional[Any] = None) -> RateLimiter:
     """Create the configured rate limiter without falling back to memory in Firestore mode."""
-    if settings.session_store == "memory":
+    if settings.session_store in ("memory", "sqlite"):
         return InMemoryRateLimiter(
             enabled=settings.rate_limit_enabled,
             window_seconds=settings.rate_limit_window_seconds,

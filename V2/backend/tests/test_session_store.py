@@ -14,6 +14,7 @@ from app.services.session_store import (
     SessionNotFoundError,
     SessionStoreError,
     SessionStoreUnavailableError,
+    SqliteSessionStore,
     create_session_store,
     generate_session_id,
 )
@@ -185,6 +186,128 @@ class TestSessionStore(unittest.TestCase):
             store.create(_sample_session("sess_fs_err_0001"))
         with self.assertRaises(SessionStoreUnavailableError):
             store.get("sess_fs_err_0001")
+
+    def test_sqlite_store_conflict_and_expiry(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+            db_path = str(Path(tmpdir) / "sessions.db")
+            store = SqliteSessionStore(db_path=db_path, ttl_seconds=60)
+            s = _sample_session("sess_sqlite_0001")
+            created = store.create(s)
+            self.assertEqual(created.version, 1)
+
+            updated = store.update(created, expected_version=1)
+            self.assertEqual(updated.version, 2)
+            with self.assertRaises(SessionConflictError):
+                store.update(created, expected_version=1)
+
+            # Expired session raises SessionExpiredError
+            exp_store = SqliteSessionStore(db_path=db_path, ttl_seconds=1)
+            s2 = _sample_session("sess_sqlite_exp1")
+            exp_store.create(s2)
+            time.sleep(1.1)
+            with self.assertRaises(SessionExpiredError):
+                exp_store.get("sess_sqlite_exp1")
+
+    def test_sqlite_session_survives_backend_restart_and_preserves_report(self):
+        import io
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from fastapi.testclient import TestClient
+        from PIL import Image
+        from app.main import create_app
+        from app.services.ai_usage import AIProviderUnavailableError
+
+        class _Failing503Gemini:
+            def perceive_circuit(self, raw_image_bytes: bytes, problem_description: str):
+                raise AIProviderUnavailableError("Gemini unavailable")
+
+        buf = io.BytesIO()
+        Image.new("RGB", (16, 16), color=(0, 128, 0)).save(buf, format="PNG")
+        png_bytes = buf.getvalue()
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+            db_path = str(Path(tmpdir) / "restart_test.db")
+            cfg = Settings(
+                gemini_api_key="test-secret-key-never-stored",
+                session_store="sqlite",
+                sqlite_db_path=db_path,
+                rate_limit_enabled=False,
+            )
+
+            # 1. First backend instance: create session (503) -> manual circuit -> confirm -> submit T1
+            app1 = create_app(settings=cfg, gemini_service=_Failing503Gemini())
+            client1 = TestClient(app1)
+            r_503 = client1.post(
+                "/api/sessions",
+                files={"image": ("c.png", png_bytes, "image/png")},
+                data={"problem": "Check NE555 restart recovery"},
+            )
+            self.assertEqual(r_503.status_code, 503)
+            sid = r_503.json()["session_id"]
+
+            manual_model = {
+                "topology": "NE555 astable",
+                "variant": "NE555",
+                "vcc_volts": 5.0,
+                "vcc_tolerance_pct": 5.0,
+                "components": [
+                    {"name": "U1", "kind": "IC", "tag": "STUDENT_ENTERED"},
+                    {"name": "RA", "kind": "resistor", "value": 10.0, "unit": "kOhm", "tolerance_pct": 5.0, "tag": "STUDENT_ENTERED"},
+                    {"name": "RB", "kind": "resistor", "value": 47.0, "unit": "kOhm", "tolerance_pct": 5.0, "tag": "STUDENT_ENTERED"},
+                    {"name": "C1", "kind": "capacitor", "value": 10.0, "unit": "uF", "tolerance_pct": 10.0, "tag": "STUDENT_ENTERED"},
+                    {"name": "C2", "kind": "capacitor", "value": 10.0, "unit": "nF", "tolerance_pct": 10.0, "tag": "STUDENT_ENTERED"},
+                ],
+                "connections": [
+                    {"from_node": "U1.pin_8", "to_node": "VCC", "tag": "STUDENT_ENTERED"},
+                    {"from_node": "U1.pin_4", "to_node": "VCC", "tag": "STUDENT_ENTERED"},
+                    {"from_node": "U1.pin_1", "to_node": "GND", "tag": "STUDENT_ENTERED"},
+                ],
+            }
+            self.assertEqual(
+                client1.post(f"/api/sessions/{sid}/manual-circuit", json={"circuit_model": manual_model}).status_code,
+                200,
+            )
+            self.assertEqual(
+                client1.post(
+                    f"/api/sessions/{sid}/confirm",
+                    json={"circuit_model": manual_model, "manual_only": True},
+                ).status_code,
+                200,
+            )
+            self.assertEqual(
+                client1.post(
+                    f"/api/sessions/{sid}/observations",
+                    json={"test_id": "T1", "measured_value": 5.0, "unit": "V"},
+                ).status_code,
+                200,
+            )
+
+            # 2. Simulate full backend restart with a brand-new create_app() instance
+            app2 = create_app(settings=cfg, gemini_service=_Failing503Gemini())
+            client2 = TestClient(app2)
+            r_get = client2.get(f"/api/sessions/{sid}")
+            self.assertEqual(r_get.status_code, 200)
+            body = r_get.json()
+            self.assertEqual(body["confirmed_circuit"]["variant"], "NE555")
+            self.assertEqual(body["confirmed_circuit"]["vcc_volts"], 5.0)
+            self.assertEqual(len(body["confirmed_circuit"]["components"]), 5)
+            self.assertEqual(len(body["observations"]), 1)
+            self.assertTrue(any(t["test_id"] == "T2" and not t["completed"] for t in body["tests"]))
+
+            r_rep = client2.get(f"/api/sessions/{sid}/report")
+            self.assertEqual(r_rep.status_code, 200)
+            self.assertEqual(len(r_rep.json()["measurements"]), 1)
+            self.assertTrue(r_rep.json()["software_analysis"]["supported"])
+
+            # Verify no API keys/secrets are stored in SQLite
+            with sqlite3.connect(db_path) as conn:
+                raw_rows = conn.execute("SELECT payload FROM sessions").fetchall()
+            joined_db = "\n".join(r[0] for r in raw_rows)
+            self.assertNotIn("test-secret-key-never-stored", joined_db)
 
 
 if __name__ == "__main__":
