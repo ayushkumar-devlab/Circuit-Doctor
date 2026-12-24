@@ -4,6 +4,7 @@ import hashlib
 import logging
 import math
 import random
+import re
 import threading
 import time
 from collections.abc import Iterator, Mapping
@@ -456,6 +457,18 @@ def _extract_total_tokens(response: Any) -> Optional[int]:
     return int(total) if isinstance(total, int) else None
 
 
+def _sanitize_provider_error_detail(exc: Exception) -> str:
+    """Return a short, secret-scrubbed summary of an upstream provider exception."""
+    raw = getattr(exc, "message", None)
+    if not isinstance(raw, str) or not raw.strip():
+        raw = str(exc)
+    first_line = raw.strip().splitlines()[0] if raw and raw.strip() else type(exc).__name__
+    scrubbed = re.sub(r"AIza[0-9A-Za-z_-]{10,}", "[REDACTED_KEY]", first_line)
+    scrubbed = re.sub(r"gsk_[0-9A-Za-z_-]{10,}", "[REDACTED_KEY]", scrubbed)
+    scrubbed = re.sub(r"(?i)bearer\s+[0-9A-Za-z._-]+", "Bearer [REDACTED]", scrubbed)
+    return scrubbed[:200]
+
+
 def call_with_bounded_retry(
     fn: Callable[[], Any],
     *,
@@ -572,9 +585,10 @@ def call_with_bounded_retry(
                     f"{provider.capitalize()} service temporarily unavailable (HTTP 503). "
                     "Please try again shortly."
                 ) from exc
+            detail = _sanitize_provider_error_detail(exc)
             logger.warning(
                 "AI provider failure: provider=%s model=%s status=%s exc=%s category=%s "
-                "request_id=%s latency_ms=%s attempt=%s",
+                "request_id=%s latency_ms=%s attempt=%s detail=%s",
                 provider,
                 model_id,
                 status_code or 500,
@@ -583,6 +597,7 @@ def call_with_bounded_retry(
                 request_id or "none",
                 latency_ms,
                 attempt_num,
+                detail,
             )
             if tracker is not None:
                 tracker.record_usage(

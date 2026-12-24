@@ -8,6 +8,7 @@ from PIL import Image
 
 from app.core.config import Settings
 from app.models.circuit import ClaimTag
+from app.models.perception import CircuitPerceptionResponse
 from app.services.gemini_service import (
     GeminiConfigurationError,
     GeminiService,
@@ -218,6 +219,13 @@ class TestGeminiServiceAndValidator(unittest.TestCase):
         self.assertEqual(len(seen_perc_kwargs), 1)
         self.assertIs(seen_perc_kwargs[0]["automatic_continuation"], False)
         self.assertIs(seen_perc_kwargs[0]["store"], False)
+        self.assertNotIn("response_mime_type", seen_perc_kwargs[0])
+        self.assertEqual(seen_perc_kwargs[0]["response_format"]["type"], "text")
+        self.assertEqual(seen_perc_kwargs[0]["response_format"]["mime_type"], "application/json")
+        self.assertEqual(
+            seen_perc_kwargs[0]["response_format"]["schema"],
+            CircuitPerceptionResponse.model_json_schema(),
+        )
 
         # 3. DiagnosticService passes automatic_continuation=False and store=False,
         #    keeps bounded retry, and never falls back to Groq on 503
@@ -263,6 +271,40 @@ class TestGeminiServiceAndValidator(unittest.TestCase):
         for kw in seen_diag_kwargs:
             self.assertIs(kw["automatic_continuation"], False)
             self.assertIs(kw["store"], False)
+            self.assertNotIn("response_mime_type", kw)
+            self.assertEqual(kw["response_format"]["type"], "text")
+            self.assertEqual(kw["response_format"]["mime_type"], "application/json")
+            self.assertIn("schema", kw["response_format"])
+
+    def test_bad_request_error_diagnostics_redact_secrets_and_capture_status(self):
+        class BadRequestError(RuntimeError):
+            status_code = 400
+
+        class _BadReqInteractions:
+            def create(self, **kwargs):
+                raise BadRequestError("Invalid response_format field near AIzaFakeSecretKey12345")
+
+        svc = GeminiService(
+            settings=Settings(
+                ai_provider="gemini",
+                gemini_api_key="AIzaFakeSecretKey12345",
+                gemini_model_id="gemini-3.5-flash-lite",
+                max_ai_retries=1,
+            ),
+            client_factory=lambda k, t: SimpleNamespace(
+                interactions=_BadReqInteractions()
+            ),
+        )
+        with self.assertLogs("app.services", level="WARNING") as cm:
+            with self.assertRaises(GeminiServiceError):
+                svc.perceive_circuit(_sample_png(), "SECRET_PROMPT_TEXT")
+
+        joined = "\n".join(cm.output)
+        self.assertIn("status=400", joined)
+        self.assertIn("BadRequestError", joined)
+        self.assertIn("[REDACTED_KEY]", joined)
+        self.assertNotIn("AIzaFakeSecretKey12345", joined)
+        self.assertNotIn("SECRET_PROMPT_TEXT", joined)
 
     def test_successful_perception_and_diagnostic_observability_logs(self):
         from app.models.circuit import CircuitModel, ComponentSpec

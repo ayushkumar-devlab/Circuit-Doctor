@@ -280,6 +280,8 @@ class DiagnosticService:
                 AIQuotaExceededError,
                 AIRateLimitError,
                 AIUsageStoreUnavailableError,
+                _extract_http_status,
+                _sanitize_provider_error_detail,
                 call_with_bounded_retry,
             )
 
@@ -292,8 +294,11 @@ class DiagnosticService:
                         generation_config={
                             "max_output_tokens": self._settings.gemini_max_output_tokens,
                         },
-                        response_format=schema.model_json_schema(),
-                        response_mime_type="application/json",
+                        response_format={
+                            "type": "text",
+                            "mime_type": "application/json",
+                            "schema": schema.model_json_schema(),
+                        },
                         automatic_continuation=False,
                         store=False,
                     ),
@@ -318,6 +323,14 @@ class DiagnosticService:
                 msg = str(exc).lower()
                 if "timeout" in msg or "timed out" in msg or "deadline" in msg:
                     raise GeminiTimeoutError("Gemini diagnostic request timed out.") from exc
+                status_code = _extract_http_status(exc)
+                detail = _sanitize_provider_error_detail(exc)
+                logger.warning(
+                    "Gemini diagnostic call failed: exc=%s status=%s detail=%s",
+                    type(exc).__name__,
+                    status_code or "unknown",
+                    detail,
+                )
                 raise GeminiServiceError(
                     f"Gemini diagnostic request failed: {type(exc).__name__}"
                 ) from exc

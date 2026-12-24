@@ -91,6 +91,25 @@ class ObservationResponse(BaseModel):
     ai_followup_error: Optional[str] = None
 
 
+class SoftwareAnalysisResult(BaseModel):
+    """Theoretical software-only calculation from confirmed component values (never a bench measurement)."""
+
+    supported: bool
+    circuit_family: str
+    source_label: str = "CALCULATED"
+    frequency_hz: Optional[float] = None
+    period_s: Optional[float] = None
+    t_high_s: Optional[float] = None
+    t_low_s: Optional[float] = None
+    output_waveform_duty_cycle: Optional[float] = None
+    output_driver_duty_cycle: Optional[float] = None
+    frequency_min_hz: Optional[float] = None
+    frequency_max_hz: Optional[float] = None
+    tolerance_justification: Optional[str] = None
+    datasheet_reference: Optional[str] = None
+    notes: str
+
+
 class SessionDetailResponse(BaseModel):
     """Response for GET /api/sessions/{session_id}."""
 
@@ -107,6 +126,8 @@ class SessionDetailResponse(BaseModel):
     missing_information: list[str]
     diagnostic_mode: str = "ai"
     circuit_source: str = "ai_perceived"
+    software_analysis: Optional[SoftwareAnalysisResult] = None
+    software_analysis: Optional[SoftwareAnalysisResult] = None
     created_at: datetime
     updated_at: datetime
 
@@ -148,3 +169,4 @@ class SessionReportResponse(BaseModel):
     resolved_by_verdict_id: Optional[str] = None
     diagnostic_mode: str = "ai"
     circuit_source: str = "ai_perceived"
+    software_analysis: Optional[SoftwareAnalysisResult] = None

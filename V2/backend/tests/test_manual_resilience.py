@@ -314,6 +314,84 @@ class TestManualResilience(unittest.TestCase):
         self.assertIn("attempt=1", joined)
         self.assertNotIn("SECRET_PROMPT_LEAK", joined)
 
+    def test_manual_t1_derives_vcc_without_tolerance_t2_generated_and_software_analysis(self):
+        client, _, gemini_stub = self._make_client()
+
+        # 1. Create session -> 503 -> enter manual NE555 astable (VCC=5V, NO vcc_tolerance_pct)
+        r_503 = client.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Check 555 timing"},
+        )
+        self.assertEqual(r_503.status_code, 503)
+        sid = r_503.json()["session_id"]
+
+        manual_model = {
+            "topology": "NE555 astable",
+            "variant": "NE555",
+            "vcc_volts": 5.0,
+            "vcc_tolerance_pct": None,
+            "components": [
+                {"name": "U1", "kind": "IC", "tag": "STUDENT_ENTERED"},
+                {"name": "RA", "kind": "resistor", "value": 10.0, "unit": "kOhm", "tolerance_pct": 5.0, "tag": "STUDENT_ENTERED"},
+                {"name": "RB", "kind": "resistor", "value": 47.0, "unit": "kOhm", "tolerance_pct": 5.0, "tag": "STUDENT_ENTERED"},
+                {"name": "C1", "kind": "capacitor", "value": 10.0, "unit": "uF", "tolerance_pct": 10.0, "tag": "STUDENT_ENTERED"},
+                {"name": "C2", "kind": "capacitor", "value": 10.0, "unit": "nF", "tolerance_pct": 10.0, "tag": "STUDENT_ENTERED"},
+            ],
+            "connections": [
+                {"from_node": "U1.pin_8", "to_node": "VCC", "tag": "STUDENT_ENTERED"},
+                {"from_node": "U1.pin_4", "to_node": "VCC", "tag": "STUDENT_ENTERED"},
+                {"from_node": "U1.pin_1", "to_node": "GND", "tag": "STUDENT_ENTERED"},
+            ],
+        }
+        r_manual = client.post(f"/api/sessions/{sid}/manual-circuit", json={"circuit_model": manual_model})
+        self.assertEqual(r_manual.status_code, 200)
+
+        # 2. Confirm in manual-only mode -> T1 derives 5 V (not Unknown)
+        r_conf = client.post(
+            f"/api/sessions/{sid}/confirm",
+            json={"circuit_model": r_manual.json()["circuit_model"], "manual_only": True},
+        )
+        self.assertEqual(r_conf.status_code, 200)
+        t1 = r_conf.json()["first_test"]
+        self.assertEqual(t1["test_id"], "T1")
+        self.assertEqual(t1["expected_result_text"], "5 V")
+        self.assertEqual(t1["expected_numeric"], 5.0)
+        self.assertEqual(t1["expected_unit"], "V")
+
+        # 3. Before any physical measurement, GET session & report include CALCULATED software_analysis
+        #    and observations remain empty (never fabricated)
+        r_sess = client.get(f"/api/sessions/{sid}")
+        self.assertEqual(r_sess.status_code, 200)
+        self.assertEqual(r_sess.json()["observations"], [])
+        sa = r_sess.json()["software_analysis"]
+        self.assertIsNotNone(sa)
+        self.assertTrue(sa["supported"])
+        self.assertEqual(sa["source_label"], "CALCULATED")
+        self.assertAlmostEqual(sa["frequency_hz"], 1.3872, places=3)
+        self.assertGreater(sa["period_s"], 0.7)
+        self.assertGreater(sa["t_high_s"], sa["t_low_s"])
+        self.assertGreater(sa["output_waveform_duty_cycle"], 50.0)
+
+        # 4. Submit T1 (no vcc_tolerance_pct -> INCONCLUSIVE, yet T2 frequency test is still issued!)
+        r_obs1 = client.post(
+            f"/api/sessions/{sid}/observations",
+            json={"test_id": "T1", "measured_value": 5.0, "unit": "V"},
+        )
+        self.assertEqual(r_obs1.status_code, 200)
+        self.assertEqual(r_obs1.json()["verdict"]["verdict"], "INCONCLUSIVE")
+        self.assertIsNotNone(r_obs1.json()["next_test"])
+        self.assertEqual(r_obs1.json()["next_test"]["test_id"], "T2")
+        self.assertEqual(r_obs1.json()["next_test"]["expected_unit"], "Hz")
+        self.assertEqual(gemini_stub.calls, 1)  # Only initial failed perception; zero AI calls in manual mode
+
+        # 5. Report also exposes software_analysis separately from physical measurements
+        r_rep = client.get(f"/api/sessions/{sid}/report")
+        self.assertEqual(r_rep.status_code, 200)
+        self.assertTrue(r_rep.json()["software_analysis"]["supported"])
+        self.assertEqual(r_rep.json()["software_analysis"]["source_label"], "CALCULATED")
+        self.assertEqual(len(r_rep.json()["measurements"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

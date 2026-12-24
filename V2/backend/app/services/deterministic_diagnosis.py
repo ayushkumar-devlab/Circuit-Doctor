@@ -1,6 +1,7 @@
 import math
 from typing import Optional
 
+from app.models.api import SoftwareAnalysisResult
 from app.models.circuit import (
     CircuitConnection,
     CircuitModel,
@@ -11,6 +12,7 @@ from app.models.hypothesis import Hypothesis, HypothesisStatus, HypothesisUpdate
 from app.models.observation import ComparisonVerdict, MeasurementInput, VerdictType
 from app.models.session import TestStep
 from app.reference_packs.ne555_astable import (
+    NE555_DATASHEET_REF,
     NE555_LIMITS,
     calculate_ne555_astable,
     expected_pin_voltage_astable,
@@ -295,9 +297,9 @@ def generate_deterministic_initial_diagnosis(
                 "Place black probe on Pin 1 (GND) and red probe on Pin 4 (RESET).",
                 "Record the measured DC voltage.",
             ],
-            expected_result_text=f"{exp_v} V" if (exp_v is not None and has_tol) else "Unknown",
-            expected_numeric=exp_v if has_tol else None,
-            expected_unit="V" if (exp_v is not None and has_tol) else None,
+            expected_result_text=f"{exp_v:.3g} V" if exp_v is not None else "Unknown",
+            expected_numeric=exp_v,
+            expected_unit="V" if exp_v is not None else None,
             tolerance_pct=confirmed_circuit.vcc_tolerance_pct if has_tol else None,
             tolerance_justification=(
                 "Student-supplied VCC tolerance" if has_tol else None
@@ -395,7 +397,7 @@ def generate_deterministic_followup_diagnosis(
         and _ne555_vcc_in_range(confirmed_circuit.vcc_volts)
         and "T2" not in existing_ids
         and any(h.id == "H2" and h.status != HypothesisStatus.ELIMINATED for h in hypotheses)
-        and latest_verdict.verdict == VerdictType.MATCH
+        and latest_verdict.verdict != VerdictType.MISMATCH
     ):
         next_test = _build_ne555_frequency_test(
             confirmed_circuit, test_id="T2", investigates=["H2"]
@@ -406,3 +408,86 @@ def generate_deterministic_followup_diagnosis(
         f"for {latest_measurement.test_id}."
     )
     return proposals, next_test, note
+
+
+def compute_software_analysis(
+    confirmed_circuit: Optional[CircuitModel],
+) -> Optional[SoftwareAnalysisResult]:
+    """Compute theoretical NE555 astable timing from confirmed component values without physical measurements."""
+    if confirmed_circuit is None or not confirmed_circuit.confirmed_by_student:
+        return None
+
+    if not _is_supported_ne555_astable(confirmed_circuit):
+        return SoftwareAnalysisResult(
+            supported=False,
+            circuit_family=f"{confirmed_circuit.topology} ({confirmed_circuit.variant})",
+            source_label="CALCULATED",
+            notes=(
+                "Software-only theoretical calculation is currently supported only for "
+                "confirmed NE555 astable circuits."
+            ),
+        )
+
+    ra, rb, cap = _find_timing_components(confirmed_circuit)
+    if (
+        ra is None
+        or rb is None
+        or cap is None
+        or ra.value is None
+        or rb.value is None
+        or cap.value is None
+        or not ra.unit
+        or not rb.unit
+        or not cap.unit
+    ):
+        return SoftwareAnalysisResult(
+            supported=False,
+            circuit_family="NE555 astable",
+            source_label="CALCULATED",
+            datasheet_reference=NE555_DATASHEET_REF.page_note,
+            notes=(
+                "Cannot compute theoretical NE555 timing: RA, RB, and C1/C values with units "
+                "are required in the confirmed circuit."
+            ),
+        )
+
+    try:
+        ra_ohm = normalize_resistance_ohm(ra.value, ra.unit)
+        rb_ohm = normalize_resistance_ohm(rb.value, rb.unit)
+        c_f = normalize_capacitance_f(cap.value, cap.unit)
+        timing = calculate_ne555_astable(
+            ra_ohm,
+            rb_ohm,
+            c_f,
+            ra_tol_pct=ra.tolerance_pct,
+            rb_tol_pct=rb.tolerance_pct,
+            c_tol_pct=cap.tolerance_pct,
+        )
+    except ValueError as exc:
+        return SoftwareAnalysisResult(
+            supported=False,
+            circuit_family="NE555 astable",
+            source_label="CALCULATED",
+            datasheet_reference=NE555_DATASHEET_REF.page_note,
+            notes=f"Cannot compute theoretical NE555 timing: {exc}",
+        )
+
+    return SoftwareAnalysisResult(
+        supported=True,
+        circuit_family="NE555 astable",
+        source_label="CALCULATED",
+        frequency_hz=round(timing.frequency_hz, 4),
+        period_s=round(timing.period_s, 6),
+        t_high_s=round(timing.t_high_s, 6),
+        t_low_s=round(timing.t_low_s, 6),
+        output_waveform_duty_cycle=round(timing.output_waveform_duty_cycle * 100.0, 2),
+        output_driver_duty_cycle=round(timing.output_driver_duty_cycle * 100.0, 2),
+        frequency_min_hz=round(timing.frequency_min_hz, 4) if timing.frequency_min_hz is not None else None,
+        frequency_max_hz=round(timing.frequency_max_hz, 4) if timing.frequency_max_hz is not None else None,
+        tolerance_justification=timing.tolerance_justification,
+        datasheet_reference=NE555_DATASHEET_REF.page_note,
+        notes=(
+            "Theoretical values calculated deterministically from confirmed component values "
+            "(not simulated and not physically measured on a bench)."
+        ),
+    )

@@ -198,12 +198,28 @@ export function DiagnosticWorkspacePage({
         <div className="order-1 lg:order-2 space-y-5">
           <ChamferPanel label="CURRENT DIAGNOSTIC TEST" accentBorder="info">
             {activeTests.length === 0 ? (
-              <div className="text-sm text-text-muted space-y-2">
-                <p>
+              <div className="text-sm text-text-muted space-y-3">
+                <p className="text-text">
                   {session.status === 'Resolved'
                     ? 'Session is Resolved. Review the final report for full verification details.'
-                    : 'No active test is currently pending.'}
+                    : session.observations.length > 0 &&
+                        session.observations[session.observations.length - 1]
+                          .verdict.verdict === 'MISMATCH'
+                      ? 'The latest measurement did not match the expected value. Inspect the highlighted hypothesis, check power/wiring on the bench, and review the diagnostic report.'
+                      : session.software_analysis?.supported
+                        ? 'All planned bench tests for this stage are complete. Compare your bench results against the Theoretical Software Analysis below or open the diagnostic report.'
+                        : 'All planned tests for this stage are complete. Review the hypothesis ledger and open the diagnostic report for documented findings and limitations.'}
                 </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenReport}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-primary text-primary hover:bg-primary/10 rounded-sm"
+                  >
+                    <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                    Open Diagnostic Report
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="space-y-4">
@@ -213,6 +229,68 @@ export function DiagnosticWorkspacePage({
               </div>
             )}
           </ChamferPanel>
+
+          {session.software_analysis && (
+            <ChamferPanel
+              label="THEORETICAL SOFTWARE ANALYSIS"
+              rightSlot={
+                <span className="px-2 py-0.5 text-[10px] font-mono uppercase border border-info/50 bg-info/10 text-info rounded-sm">
+                  {session.software_analysis.source_label} — NOT MEASURED
+                </span>
+              }
+            >
+              {session.software_analysis.supported ? (
+                <div className="space-y-3 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    <div className="border border-border bg-surface-raised/40 p-2 rounded-sm">
+                      <div className="text-text-muted">Frequency</div>
+                      <div className="font-mono text-primary tabular-nums">
+                        {session.software_analysis.frequency_hz} Hz
+                      </div>
+                    </div>
+                    <div className="border border-border bg-surface-raised/40 p-2 rounded-sm">
+                      <div className="text-text-muted">Period (T)</div>
+                      <div className="font-mono text-text tabular-nums">
+                        {((session.software_analysis.period_s ?? 0) * 1000).toFixed(2)} ms
+                      </div>
+                    </div>
+                    <div className="border border-border bg-surface-raised/40 p-2 rounded-sm">
+                      <div className="text-text-muted">HIGH Time (tH)</div>
+                      <div className="font-mono text-text tabular-nums">
+                        {((session.software_analysis.t_high_s ?? 0) * 1000).toFixed(2)} ms
+                      </div>
+                    </div>
+                    <div className="border border-border bg-surface-raised/40 p-2 rounded-sm">
+                      <div className="text-text-muted">LOW Time (tL)</div>
+                      <div className="font-mono text-text tabular-nums">
+                        {((session.software_analysis.t_low_s ?? 0) * 1000).toFixed(2)} ms
+                      </div>
+                    </div>
+                    <div className="border border-border bg-surface-raised/40 p-2 rounded-sm">
+                      <div className="text-text-muted">Duty Cycle</div>
+                      <div className="font-mono text-text tabular-nums">
+                        {session.software_analysis.output_waveform_duty_cycle}%
+                      </div>
+                    </div>
+                  </div>
+                  {session.software_analysis.frequency_min_hz != null &&
+                    session.software_analysis.frequency_max_hz != null && (
+                      <div className="font-mono text-text-muted">
+                        Tolerance Range: {session.software_analysis.frequency_min_hz} Hz –{' '}
+                        {session.software_analysis.frequency_max_hz} Hz
+                      </div>
+                    )}
+                  <p className="text-text-muted">
+                    {session.software_analysis.notes}
+                  </p>
+                </div>
+              ) : (
+                <p className="text-xs text-text-muted">
+                  {session.software_analysis.notes}
+                </p>
+              )}
+            </ChamferPanel>
+          )}
 
           {session.status !== 'Resolved' && (
             <ChamferPanel label="SUBMIT MEASUREMENT">

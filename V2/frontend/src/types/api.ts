@@ -189,6 +189,23 @@ export interface ObservationResponse {
   ai_followup_error?: string | null
 }
 
+export interface SoftwareAnalysisResult {
+  supported: boolean
+  circuit_family: string
+  source_label: 'CALCULATED' | string
+  frequency_hz?: number | null
+  period_s?: number | null
+  t_high_s?: number | null
+  t_low_s?: number | null
+  output_waveform_duty_cycle?: number | null
+  output_driver_duty_cycle?: number | null
+  frequency_min_hz?: number | null
+  frequency_max_hz?: number | null
+  tolerance_justification?: string | null
+  datasheet_reference?: string | null
+  notes: string
+}
+
 export interface SessionDetailResponse {
   session_id: string
   problem_description: string
@@ -203,6 +220,7 @@ export interface SessionDetailResponse {
   missing_information: string[]
   diagnostic_mode?: DiagnosticMode
   circuit_source?: CircuitSource
+  software_analysis?: SoftwareAnalysisResult | null
   created_at: string
   updated_at: string
 }
@@ -240,6 +258,7 @@ export interface SessionReportResponse {
   resolved_by_verdict_id?: string | null
   diagnostic_mode?: DiagnosticMode
   circuit_source?: CircuitSource
+  software_analysis?: SoftwareAnalysisResult | null
 }
 
 export interface RecentSessionSummary {

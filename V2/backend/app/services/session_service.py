@@ -38,6 +38,7 @@ from app.services.diagnostic_service import (
     DiagnosticValidationError,
 )
 from app.services.deterministic_diagnosis import (
+    compute_software_analysis,
     generate_deterministic_followup_diagnosis,
     generate_deterministic_initial_diagnosis,
     validate_manual_circuit,
@@ -608,6 +609,7 @@ class SessionService:
             missing_information=active_circuit.missing_info,
             diagnostic_mode=session.diagnostic_mode,
             circuit_source=session.circuit_source,
+            software_analysis=compute_software_analysis(session.confirmed_circuit),
             created_at=session.created_at,
             updated_at=session.updated_at,
         )
@@ -664,4 +666,5 @@ class SessionService:
             resolved_by_verdict_id=session.resolved_by_verdict_id,
             diagnostic_mode=session.diagnostic_mode,
             circuit_source=session.circuit_source,
+            software_analysis=compute_software_analysis(session.confirmed_circuit),
         )

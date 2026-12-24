@@ -278,6 +278,42 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
         )}
       </ChamferPanel>
 
+      {report.software_analysis && (
+        <ChamferPanel
+          label="THEORETICAL SOFTWARE ANALYSIS"
+          rightSlot={
+            <span className="px-2 py-0.5 text-[10px] font-mono uppercase border border-info/50 bg-info/10 text-info rounded-sm">
+              {report.software_analysis.source_label} — NOT MEASURED OR SIMULATED
+            </span>
+          }
+        >
+          {report.software_analysis.supported ? (
+            <div className="space-y-2 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 font-mono tabular-nums">
+                <div>Frequency: {report.software_analysis.frequency_hz} Hz</div>
+                <div>
+                  Period: {((report.software_analysis.period_s ?? 0) * 1000).toFixed(2)} ms
+                </div>
+                <div>
+                  tH: {((report.software_analysis.t_high_s ?? 0) * 1000).toFixed(2)} ms
+                </div>
+                <div>
+                  tL: {((report.software_analysis.t_low_s ?? 0) * 1000).toFixed(2)} ms
+                </div>
+                <div>Duty: {report.software_analysis.output_waveform_duty_cycle}%</div>
+              </div>
+              <p className="text-text-muted print-muted">
+                {report.software_analysis.notes}
+              </p>
+            </div>
+          ) : (
+            <p className="text-xs text-text-muted print-muted">
+              {report.software_analysis.notes}
+            </p>
+          )}
+        </ChamferPanel>
+      )}
+
       <ChamferPanel label="MEASUREMENTS &amp; DETERMINISTIC VERDICTS">
         {report.measurements.length === 0 ? (
           <p className="text-sm text-text-muted print-muted">
