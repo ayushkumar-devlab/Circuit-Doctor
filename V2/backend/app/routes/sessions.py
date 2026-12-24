@@ -144,7 +144,7 @@ def _map_domain_error(exc: Exception) -> HTTPException:
     if isinstance(exc, (GeminiServiceError, DiagnosticValidationError)):
         return HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(exc),
+            detail="AI service returned an unusable response. Please retry.",
         )
     if isinstance(exc, SessionStoreUnavailableError):
         return HTTPException(

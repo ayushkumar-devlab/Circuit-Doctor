@@ -150,6 +150,19 @@ class TestGeminiServiceAndValidator(unittest.TestCase):
         with self.assertRaises(PerceptionValidationError):
             validate_and_convert_perception("   ")
 
+    def test_incomplete_structured_response_is_rejected(self):
+        incomplete = _valid_perception_dict()
+        del incomplete["topology"]
+        service = GeminiService(
+            settings=_test_settings(),
+            client_factory=lambda _key, _timeout: _FakeClient(
+                _FakeInteractions(response=SimpleNamespace(output_text=json.dumps(incomplete)))
+            ),
+        )
+
+        with self.assertRaisesRegex(GeminiServiceError, "Invalid structured output"):
+            service.perceive_circuit(_sample_png(), "LED not blinking")
+
     def test_invalid_confidence_values_rejected(self):
         for bad_conf in (-0.1, 1.5, float("nan")):
             data = _valid_perception_dict()

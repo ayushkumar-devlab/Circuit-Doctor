@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
@@ -102,6 +103,19 @@ def create_app(
             content=ErrorResponse(
                 error=f"HTTP_{exc.status_code}",
                 detail=str(exc.detail),
+            ).model_dump(),
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def request_validation_exception_handler(
+        request: Request,
+        exc: RequestValidationError,
+    ):
+        return JSONResponse(
+            status_code=422,
+            content=ErrorResponse(
+                error="HTTP_422",
+                detail="Request validation failed. Check required fields and field values.",
             ).model_dump(),
         )
 

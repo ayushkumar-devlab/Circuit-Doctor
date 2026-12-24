@@ -30,6 +30,7 @@ from app.services.ai_usage import (
     AIProviderUnavailableError,
     AIQuotaExceededError,
     AIRateLimitError,
+    AIUsageStoreUnavailableError,
     AIUsageTracker,
     scoped_usage_user,
 )
@@ -223,7 +224,12 @@ class SessionService:
 
         try:
             result = self._gemini.perceive_circuit(preprocessed_bytes, perception_problem)
-        except (AIProviderUnavailableError, AIRateLimitError, GeminiServiceError) as exc:
+        except (
+            AIProviderUnavailableError,
+            AIRateLimitError,
+            GeminiServiceError,
+            AIUsageStoreUnavailableError,
+        ) as exc:
             stored.perception_state = "failed"
             self._store.update(stored, expected_version=stored.version)
             raise RecoverablePerceptionError(session_id=stored.session_id, cause=exc) from exc
@@ -278,7 +284,10 @@ class SessionService:
         self._authorize_session(session, owner_id)
         if session.status == SessionStatus.RESOLVED:
             raise ConflictError("Session is already Resolved.")
-        if session.confirmed_circuit is not None or session.perception_state == "completed":
+        if (
+            session.confirmed_circuit is not None
+            or session.perception_state not in ("pending", "failed")
+        ):
             raise ConflictError("Session is not awaiting initial perception.")
 
         preprocessed = preprocess_circuit_image(

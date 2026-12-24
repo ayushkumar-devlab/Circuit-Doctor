@@ -1,6 +1,8 @@
 import io
+import json
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -11,7 +13,12 @@ from app.models.circuit import CircuitConnection, CircuitModel, ClaimTag, Compon
 from app.models.hypothesis import Hypothesis, HypothesisStatus, HypothesisUpdateProposal
 from app.models.perception import CircuitPerceptionResponse, TopologyAssessment
 from app.models.session import TestStep
-from app.services.gemini_service import CircuitPerceptionResult, GeminiServiceError
+from app.services.ai_usage import AIUsageStoreUnavailableError
+from app.services.gemini_service import (
+    CircuitPerceptionResult,
+    GeminiService,
+    GeminiServiceError,
+)
 from app.services.session_store import InMemorySessionStore
 
 
@@ -19,6 +26,43 @@ def _png_bytes() -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", (24, 24), color=(15, 80, 40)).save(buf, format="PNG")
     return buf.getvalue()
+
+
+def _mock_gemini_perception() -> dict:
+    return {
+        "components": [
+            {
+                "component_id": "U1",
+                "component_type": "IC",
+                "visible_label": "Unknown timer IC",
+                "interpreted_value": None,
+                "unit": None,
+                "confidence": 0.95,
+                "evidence": "Eight-pin integrated circuit package.",
+                "classification": "OBSERVED",
+            },
+            {
+                "component_id": "R1",
+                "component_type": "resistor",
+                "visible_label": None,
+                "interpreted_value": 10.0,
+                "unit": "kOhm",
+                "confidence": 0.8,
+                "evidence": "Resistor label is readable.",
+                "classification": "OBSERVED",
+            },
+        ],
+        "connections": [],
+        "topology": {
+            "proposed_type": "Generic oscillator",
+            "confidence": 0.8,
+            "supporting_evidence": "Timer IC and timing resistor are visible.",
+            "alternative_interpretations": [],
+        },
+        "missing_information": ["Capacitor value is not visible."],
+        "overall_confidence": 0.8,
+        "overall_confidence_explanation": "The circuit family is not confirmed.",
+    }
 
 
 def _test_settings() -> Settings:
@@ -204,16 +248,29 @@ class TestAPISessions(unittest.TestCase):
             data={"problem": "Not blinking"},
         )
         self.assertEqual(r_big.status_code, 413)
+        self.assertEqual(r_big.json()["error"], "HTTP_413")
+        self.assertIn("detail", r_big.json())
         self.assertEqual(self._last_gemini.call_count, 0)
         self.assertEqual(len(self._last_store._items), 0)
 
         client2 = self._make_client()
+        r_missing = client2.post(
+            "/api/sessions",
+            data={"problem": "Not blinking"},
+        )
+        self.assertEqual(r_missing.status_code, 422)
+        self.assertEqual(r_missing.json()["error"], "HTTP_422")
+        self.assertIn("detail", r_missing.json())
+        self.assertNotIn("Traceback", str(r_missing.json()))
+
         r_bad_img = client2.post(
             "/api/sessions",
             files={"image": ("c.png", b"not-an-image", "image/png")},
             data={"problem": "Not blinking"},
         )
         self.assertEqual(r_bad_img.status_code, 400)
+        self.assertEqual(r_bad_img.json()["error"], "HTTP_400")
+        self.assertIn("detail", r_bad_img.json())
         self.assertEqual(self._last_gemini.call_count, 0)
         self.assertEqual(len(self._last_store._items), 0)
 
@@ -225,6 +282,7 @@ class TestAPISessions(unittest.TestCase):
             data={"problem": "Not blinking"},
         )
         self.assertEqual(r_bmp.status_code, 400)
+        self.assertEqual(r_bmp.json()["error"], "HTTP_400")
         self.assertEqual(self._last_gemini.call_count, 0)
         self.assertEqual(len(self._last_store._items), 0)
 
@@ -247,6 +305,288 @@ class TestAPISessions(unittest.TestCase):
         self.assertEqual(self._last_gemini.call_count, 1)
         # Session and initial AI quota reservation are persisted before provider call
         self.assertEqual(len(self._last_store._items), 1)
+
+    def test_mocked_gemini_image_workflow_retries_and_generates_report(self):
+        class _SequenceInteractions:
+            def __init__(self):
+                self.responses = [
+                    _UpstreamError("Temporary outage", 503),
+                    _mock_gemini_perception(),
+                ]
+                self.calls = []
+
+            def create(self, **kwargs):
+                self.calls.append(kwargs)
+                response = self.responses.pop(0)
+                if isinstance(response, Exception):
+                    raise response
+                return SimpleNamespace(output_text=json.dumps(response))
+
+        class _UpstreamError(RuntimeError):
+            status_code = 503
+            headers = {"Retry-After": "30"}
+
+        interaction = _SequenceInteractions()
+        cfg = _test_settings()
+        store = InMemorySessionStore(ttl_seconds=3600)
+        gemini = GeminiService(
+            settings=cfg,
+            client_factory=lambda _key, _timeout: SimpleNamespace(
+                interactions=interaction
+            ),
+        )
+        app = create_app(
+            settings=cfg,
+            store=store,
+            gemini_service=gemini,
+            diagnostic_service=_StubDiagnosticService(),
+        )
+        client = TestClient(app)
+        problem = "Oscillator output is not switching"
+        specs = '{"vcc_volts":9.0,"bench":"Lab A"}'
+
+        failed = client.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": problem, "specs": specs},
+        )
+        self.assertEqual(failed.status_code, 503)
+        session_id = failed.json()["session_id"]
+        before_retry = store.get(session_id)
+        self.assertEqual(before_retry.perception_state, "failed")
+        self.assertEqual(before_retry.problem_description, problem)
+        self.assertEqual(json.loads(before_retry.specs_json or "{}"), json.loads(specs))
+        created_at = before_retry.created_at
+        self.assertEqual(len(store._items), 1)
+
+        invalid_retry = client.post(
+            f"/api/sessions/{session_id}/retry-perception",
+            files={"image": ("bad.png", b"corrupted", "image/png")},
+        )
+        self.assertEqual(invalid_retry.status_code, 400)
+        self.assertEqual(store.get(session_id).perception_state, "failed")
+        self.assertEqual(len(interaction.calls), 1)
+
+        retried = client.post(
+            f"/api/sessions/{session_id}/retry-perception",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+        )
+        self.assertEqual(retried.status_code, 200)
+        self.assertEqual(retried.json()["session_id"], session_id)
+        self.assertEqual(len(store._items), 1)
+        saved = store.get(session_id)
+        self.assertEqual(saved.perception_state, "completed")
+        self.assertEqual(saved.problem_description, problem)
+        self.assertEqual(json.loads(saved.specs_json or "{}"), json.loads(specs))
+        self.assertEqual(saved.created_at, created_at)
+        self.assertEqual(saved.detected_circuit.components[1].value, 10.0)
+        self.assertFalse(saved.detected_circuit.confirmed_by_student)
+        self.assertEqual(len(interaction.calls), 2)
+        self.assertEqual(
+            interaction.calls[0]["input"][1]["mime_type"],
+            "image/png",
+        )
+        self.assertEqual(
+            interaction.calls[0]["input"][0]["text"],
+            interaction.calls[1]["input"][0]["text"],
+        )
+
+        confirmed = client.post(
+            f"/api/sessions/{session_id}/confirm",
+            json={"circuit_model": retried.json()["circuit_model"]},
+        )
+        self.assertEqual(confirmed.status_code, 200)
+        self.assertTrue(confirmed.json()["circuit_model"]["confirmed_by_student"])
+
+        first_observation = client.post(
+            f"/api/sessions/{session_id}/observations",
+            json={"test_id": "T1", "measured_value": 9.0, "unit": "V"},
+        )
+        self.assertEqual(first_observation.status_code, 200)
+        second_observation = client.post(
+            f"/api/sessions/{session_id}/observations",
+            json={"test_id": "T2", "measured_value": 6.9, "unit": "Hz"},
+        )
+        self.assertEqual(second_observation.status_code, 200)
+        self.assertEqual(second_observation.json()["status"], "Resolved")
+
+        report = client.get(f"/api/sessions/{session_id}/report")
+        self.assertEqual(report.status_code, 200)
+        self.assertTrue(report.json()["verified"])
+        self.assertEqual(report.json()["circuit_source"], "ai_perceived")
+        self.assertEqual(len(report.json()["measurements"]), 2)
+
+    def test_mocked_gemini_provider_errors_are_safe_and_recoverable(self):
+        class _UpstreamError(RuntimeError):
+            def __init__(self, message: str, status_code: int):
+                super().__init__(message)
+                self.status_code = status_code
+                self.headers = {"Retry-After": "30"}
+
+        scenarios = [
+            (TimeoutError("mock timeout"), 504),
+            (_UpstreamError("rate limited", 429), 429),
+            (_UpstreamError("server unavailable", 503), 503),
+            (RuntimeError("provider echoed AIzaFakeSecretKey12345"), 502),
+        ]
+        for error, expected_status in scenarios:
+            with self.subTest(expected_status=expected_status):
+                cfg = _test_settings()
+                store = InMemorySessionStore(ttl_seconds=3600)
+
+                class _FailingInteractions:
+                    def create(self, **_kwargs):
+                        raise error
+
+                gemini = GeminiService(
+                    settings=cfg,
+                    client_factory=lambda _key, _timeout: SimpleNamespace(
+                        interactions=_FailingInteractions()
+                    ),
+                )
+                app = create_app(
+                    settings=cfg,
+                    store=store,
+                    gemini_service=gemini,
+                    diagnostic_service=_StubDiagnosticService(),
+                )
+                response = TestClient(app).post(
+                    "/api/sessions",
+                    files={"image": ("c.png", _png_bytes(), "image/png")},
+                    data={"problem": "Output is not switching"},
+                )
+
+                self.assertEqual(response.status_code, expected_status)
+                body = response.json()
+                self.assertEqual(body["error"], f"HTTP_{expected_status}")
+                self.assertTrue(body["session_id"])
+                self.assertNotIn("AIzaFakeSecretKey12345", response.text)
+                self.assertNotIn("Traceback", response.text)
+                saved = store.get(body["session_id"])
+                self.assertEqual(saved.perception_state, "failed")
+                self.assertEqual(saved.problem_description, "Output is not switching")
+
+    def test_incomplete_gemini_response_is_safe_and_recoverable(self):
+        incomplete = _mock_gemini_perception()
+        del incomplete["topology"]
+        incomplete["provider_echo"] = "AIzaFakeSecretKey12345"
+        cfg = _test_settings()
+        store = InMemorySessionStore(ttl_seconds=3600)
+
+        class _InvalidResponseInteractions:
+            def create(self, **_kwargs):
+                return SimpleNamespace(output_text=json.dumps(incomplete))
+
+        gemini = GeminiService(
+            settings=cfg,
+            client_factory=lambda _key, _timeout: SimpleNamespace(
+                interactions=_InvalidResponseInteractions()
+            ),
+        )
+        app = create_app(
+            settings=cfg,
+            store=store,
+            gemini_service=gemini,
+            diagnostic_service=_StubDiagnosticService(),
+        )
+        response = TestClient(app).post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Output is not switching"},
+        )
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json()["error"], "HTTP_502")
+        self.assertTrue(response.json()["session_id"])
+        self.assertNotIn("AIzaFakeSecretKey12345", response.text)
+        self.assertNotIn("Traceback", response.text)
+        self.assertEqual(
+            store.get(response.json()["session_id"]).perception_state,
+            "failed",
+        )
+
+    def test_manual_circuit_cannot_be_overwritten_by_perception_retry(self):
+        client = self._make_client(fail_perc=True)
+        created = client.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Circuit output is not switching"},
+        )
+        self.assertEqual(created.status_code, 502)
+        session_id = created.json()["session_id"]
+
+        manual = client.post(
+            f"/api/sessions/{session_id}/manual-circuit",
+            json={
+                "circuit_model": {
+                    "topology": "Student-entered test circuit",
+                    "variant": "Unknown",
+                    "components": [
+                        {"name": "U1", "kind": "IC", "tag": "STUDENT_ENTERED"}
+                    ],
+                    "connections": [],
+                }
+            },
+        )
+        self.assertEqual(manual.status_code, 200)
+        manual_model = self._last_store.get(session_id).detected_circuit.model_dump()
+
+        self._last_gemini.fail = False
+        retry = client.post(
+            f"/api/sessions/{session_id}/retry-perception",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+        )
+
+        self.assertEqual(retry.status_code, 409)
+        self.assertEqual(self._last_gemini.call_count, 1)
+        saved = self._last_store.get(session_id)
+        self.assertEqual(saved.perception_state, "manual")
+        self.assertEqual(saved.circuit_source, "student_manual")
+        self.assertEqual(saved.detected_circuit.model_dump(), manual_model)
+
+    def test_usage_store_failure_marks_perception_retryable(self):
+        class _FailingUsageTracker:
+            def reserve_daily_slot(self, user_id=None):
+                raise AIUsageStoreUnavailableError("private usage-store detail")
+
+            def record_usage(self, **_kwargs):
+                return None
+
+        cfg = _test_settings()
+        store = InMemorySessionStore(ttl_seconds=3600)
+        tracker = _FailingUsageTracker()
+
+        class _NeverCalledInteractions:
+            def create(self, **_kwargs):
+                raise AssertionError("Gemini must not be called when quota reservation fails")
+
+        gemini = GeminiService(
+            settings=cfg,
+            usage_tracker=tracker,
+            client_factory=lambda _key, _timeout: SimpleNamespace(
+                interactions=_NeverCalledInteractions()
+            ),
+        )
+        app = create_app(
+            settings=cfg,
+            store=store,
+            gemini_service=gemini,
+            diagnostic_service=_StubDiagnosticService(),
+            usage_tracker=tracker,
+        )
+        response = TestClient(app).post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Output is not switching"},
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"], "HTTP_503")
+        self.assertTrue(response.json()["session_id"])
+        self.assertNotIn("private usage-store detail", response.text)
+        saved = store.get(response.json()["session_id"])
+        self.assertEqual(saved.perception_state, "failed")
+        self.assertEqual(saved.problem_description, "Output is not switching")
 
     def test_full_workflow_confirm_observations_and_report(self):
         client = self._make_client()
