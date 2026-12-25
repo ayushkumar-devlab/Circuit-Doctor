@@ -1,26 +1,24 @@
-# Environment & secrets (never bake into image)
-.env
-.env.*
+# Environment files and secrets
+**/.env
+**/.env.*
 !.env.example
-
-# Version control & caches
+!**/.env.example
+# Version control and Python caches
 .git
 .gitignore
 **/__pycache__
 **/*.pyc
 **/.pytest_cache
-.mypy_cache
-
-# Local virtual environments & node caches
-venv
-.venv
+**/.mypy_cache
+# Virtual environments and Node dependencies
+**/venv
+**/.venv
 **/node_modules
-.npm-cache
+**/.npm-cache
 frontend/dist
 frontend/tsconfig.tsbuildinfo
-
-# Backend tests & synthetic fixtures
+# Local database and backend tests
+backend/data
 backend/tests
-
-# Documentation & local artifacts
+# Documentation and local artifacts
 *.md
