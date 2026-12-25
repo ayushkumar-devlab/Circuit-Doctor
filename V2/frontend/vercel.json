@@ -1,0 +1,12 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "https://circuit-doc-v2-api.onrender.com/api/$1"
+    },
+    {
+      "source": "/health",
+      "destination": "https://circuit-doc-v2-api.onrender.com/health"
+    }
+  ]
+}
