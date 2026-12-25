@@ -37,6 +37,7 @@ from app.services.ai_usage import (
     AIRateLimitError,
     AIUsageStoreUnavailableError,
     AIUsageTracker,
+    UsageTracker,
     scoped_usage_user,
 )
 from app.services.diagnostic_service import (
@@ -97,7 +98,7 @@ class SessionService:
         store: SessionStore,
         gemini_service: GeminiService,
         diagnostic_service: DiagnosticService,
-        usage_tracker: Optional[AIUsageTracker] = None,
+        usage_tracker: Optional[UsageTracker] = None,
     ) -> None:
         self._settings = settings
         self._store = store

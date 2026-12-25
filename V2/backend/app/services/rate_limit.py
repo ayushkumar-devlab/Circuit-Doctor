@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional, Protocol
 
 from app.core.config import Settings
+from app.services.postgres import PostgresConfigurationError, PostgresDatabase
 
 
 class RateLimitExceededError(RuntimeError):
@@ -144,8 +145,110 @@ class FirestoreRateLimiter:
             ) from exc
 
 
+class PostgresRateLimiter:
+    """Atomic PostgreSQL-backed fixed-window rate limiter."""
+
+    def __init__(
+        self,
+        *,
+        database_url: Optional[str],
+        enabled: bool = True,
+        window_seconds: int = 60,
+        max_requests: int = 10,
+        connect_timeout: int = 15,
+        db: Optional[PostgresDatabase] = None,
+        now_fn: Optional[Callable[[], datetime]] = None,
+    ) -> None:
+        self._enabled = enabled
+        self._window_seconds = max(1, int(window_seconds))
+        self._max_requests = max(1, int(max_requests))
+        self._now_fn = now_fn or (lambda: datetime.now(timezone.utc))
+        self._cleanup_lock = threading.Lock()
+        self._cleanup_interval_seconds = max(30, self._window_seconds)
+        self._last_cleanup_at: Optional[datetime] = None
+        self._db = db or PostgresDatabase(database_url, connect_timeout=connect_timeout)
+
+        try:
+            with self._db.transaction() as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_rate_limits (
+                        bucket_key TEXT PRIMARY KEY,
+                        count INTEGER NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL,
+                        expires_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_ai_rate_limits_expires_at
+                    ON ai_rate_limits (expires_at)
+                    """
+                )
+        except PostgresConfigurationError:
+            raise
+        except Exception as exc:
+            raise RateLimitStoreUnavailableError(
+                f"PostgreSQL rate-limit store is unavailable: {type(exc).__name__}"
+            ) from exc
+
+    def check_and_consume(self, *, user_id: Optional[str], action: str) -> None:
+        if not self._enabled:
+            return
+
+        now = self._now_fn()
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        utc_now = now.astimezone(timezone.utc)
+        window_id = int(math.floor(utc_now.timestamp() / self._window_seconds))
+        bucket_key = f"{_user_bucket_key(user_id)}__{action}__{window_id}"
+        expires_at = utc_now + timedelta(seconds=self._window_seconds * 2)
+
+        should_cleanup = False
+        with self._cleanup_lock:
+            if (
+                self._last_cleanup_at is None
+                or (utc_now - self._last_cleanup_at).total_seconds()
+                >= self._cleanup_interval_seconds
+            ):
+                self._last_cleanup_at = utc_now
+                should_cleanup = True
+
+        try:
+            with self._db.transaction() as conn:
+                if should_cleanup:
+                    conn.execute(
+                        "DELETE FROM ai_rate_limits WHERE expires_at <= %s",
+                        (utc_now,),
+                    )
+                row = conn.execute(
+                    """
+                    INSERT INTO ai_rate_limits (bucket_key, count, updated_at, expires_at)
+                    VALUES (%s, 1, %s, %s)
+                    ON CONFLICT (bucket_key) DO UPDATE
+                    SET count = ai_rate_limits.count + 1,
+                        updated_at = EXCLUDED.updated_at,
+                        expires_at = EXCLUDED.expires_at
+                    WHERE ai_rate_limits.count < %s
+                    RETURNING count
+                    """,
+                    (bucket_key, utc_now, expires_at, self._max_requests),
+                ).fetchone()
+                if row is None:
+                    raise RateLimitExceededError(
+                        f"Rate limit exceeded for {action}. Please wait before retrying."
+                    )
+        except (RateLimitExceededError, RateLimitIdentityError):
+            raise
+        except Exception as exc:
+            raise RateLimitStoreUnavailableError(
+                f"Failed to enforce rate limit in PostgreSQL: {type(exc).__name__}"
+            ) from exc
+
+
 def create_rate_limiter(settings: Settings, store: Optional[Any] = None) -> RateLimiter:
-    """Create the configured rate limiter without falling back to memory in Firestore mode."""
+    """Create the configured rate limiter without falling back to memory in DB mode."""
     if settings.session_store in ("memory", "sqlite"):
         return InMemoryRateLimiter(
             enabled=settings.rate_limit_enabled,
@@ -161,6 +264,17 @@ def create_rate_limiter(settings: Settings, store: Optional[Any] = None) -> Rate
             max_requests=settings.rate_limit_max_requests,
             client=client,
         )
+    if settings.session_store == "postgres":
+        db = getattr(store, "_db", None)
+        return PostgresRateLimiter(
+            database_url=settings.database_url,
+            enabled=settings.rate_limit_enabled,
+            window_seconds=settings.rate_limit_window_seconds,
+            max_requests=settings.rate_limit_max_requests,
+            connect_timeout=settings.database_connect_timeout_seconds,
+            db=db,
+        )
     raise ValueError(
-        f"Unsupported SESSION_STORE '{settings.session_store}'. Expected 'memory' or 'firestore'."
+        f"Unsupported SESSION_STORE '{settings.session_store}'. "
+        "Expected 'memory', 'sqlite', 'firestore', or 'postgres'."
     )

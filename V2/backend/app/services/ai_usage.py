@@ -14,6 +14,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any, Callable, Optional
 
 from app.services.gemini_service import GeminiServiceError
+from app.services.postgres import PostgresConfigurationError, PostgresDatabase
 
 logger = logging.getLogger(__name__)
 
@@ -319,11 +320,170 @@ class FirestoreDailyUsageTracker:
             return list(self._records)
 
 
+class PostgresDailyUsageTracker:
+    """Atomic PostgreSQL-backed daily AI request budget shared across workers and instances."""
+
+    def __init__(
+        self,
+        *,
+        database_url: Optional[str],
+        max_daily_requests: int = 30,
+        max_user_daily_requests: int = 10,
+        connect_timeout: int = 15,
+        db: Optional[PostgresDatabase] = None,
+        now_fn: Optional[Callable[[], datetime]] = None,
+    ) -> None:
+        self._max_daily_requests = max(1, max_daily_requests)
+        self._max_user_daily_requests = max(1, max_user_daily_requests)
+        self._now_fn = now_fn or (lambda: datetime.now(timezone.utc))
+        self._lock = threading.Lock()
+        self._records: list[AIUsageRecord] = []
+        self._last_count: int = 0
+        self._db = db or PostgresDatabase(database_url, connect_timeout=connect_timeout)
+
+        try:
+            with self._db.transaction() as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_usage_daily (
+                        usage_key TEXT PRIMARY KEY,
+                        usage_date DATE NOT NULL,
+                        scope TEXT NOT NULL,
+                        count INTEGER NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+        except PostgresConfigurationError:
+            raise
+        except Exception as exc:
+            raise AIUsageStoreUnavailableError(
+                f"PostgreSQL daily AI usage store is unavailable: {type(exc).__name__}"
+            ) from exc
+
+    def reserve_daily_slot(self, user_id: Optional[str] = None) -> int:
+        """Atomically reserve one global and per-user daily AI slot in PostgreSQL."""
+        effective_user = _effective_usage_user(user_id)
+        now = self._now_fn()
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        utc_now = now.astimezone(timezone.utc)
+        usage_date = utc_now.date()
+        day_key = usage_date.isoformat()
+        global_key = day_key
+        user_key = f"{day_key}__user__{_user_quota_doc_suffix(effective_user)}"
+
+        try:
+            with self._db.transaction() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO ai_usage_daily (usage_key, usage_date, scope, count, updated_at)
+                    VALUES (%s, %s, 'global', 0, %s)
+                    ON CONFLICT (usage_key) DO NOTHING
+                    """,
+                    (global_key, usage_date, utc_now),
+                )
+                global_row = conn.execute(
+                    "SELECT count FROM ai_usage_daily WHERE usage_key = %s FOR UPDATE",
+                    (global_key,),
+                ).fetchone()
+                global_current = int(global_row[0]) if global_row is not None else 0
+
+                conn.execute(
+                    """
+                    INSERT INTO ai_usage_daily (usage_key, usage_date, scope, count, updated_at)
+                    VALUES (%s, %s, 'user', 0, %s)
+                    ON CONFLICT (usage_key) DO NOTHING
+                    """,
+                    (user_key, usage_date, utc_now),
+                )
+                user_row = conn.execute(
+                    "SELECT count FROM ai_usage_daily WHERE usage_key = %s FOR UPDATE",
+                    (user_key,),
+                ).fetchone()
+                user_current = int(user_row[0]) if user_row is not None else 0
+
+                if user_current >= self._max_user_daily_requests:
+                    raise AIQuotaExceededError(
+                        f"Per-user daily AI request budget ({self._max_user_daily_requests}) exhausted. "
+                        "Free-tier safety cap prevents further AI calls today."
+                    )
+                if global_current >= self._max_daily_requests:
+                    raise AIQuotaExceededError(
+                        f"Daily application AI request budget ({self._max_daily_requests}) exhausted. "
+                        "Free-tier safety cap prevents further AI calls today."
+                    )
+
+                new_global = global_current + 1
+                new_user = user_current + 1
+                conn.execute(
+                    "UPDATE ai_usage_daily SET count = %s, updated_at = %s WHERE usage_key = %s",
+                    (new_global, utc_now, global_key),
+                )
+                conn.execute(
+                    "UPDATE ai_usage_daily SET count = %s, updated_at = %s WHERE usage_key = %s",
+                    (new_user, utc_now, user_key),
+                )
+                reserved = new_global
+        except AIQuotaExceededError:
+            raise
+        except Exception as exc:
+            raise AIUsageStoreUnavailableError(
+                f"Failed to reserve daily AI quota in PostgreSQL: {type(exc).__name__}"
+            ) from exc
+
+        with self._lock:
+            self._last_count = reserved
+        return reserved
+
+    def record_usage(
+        self,
+        *,
+        provider: str,
+        model_id: str,
+        http_status: int,
+        rate_limited: bool = False,
+        input_tokens: Optional[int] = None,
+        output_tokens: Optional[int] = None,
+    ) -> AIUsageRecord:
+        with self._lock:
+            rec = AIUsageRecord(
+                provider=provider,
+                model_id=model_id,
+                request_count=self._last_count,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                http_status=http_status,
+                rate_limited=rate_limited,
+            )
+            self._records.append(rec)
+            if len(self._records) > 500:
+                self._records = self._records[-500:]
+        logger.info(
+            "AI usage: provider=%s model=%s status=%s rate_limited=%s in_tok=%s out_tok=%s daily_count=%s",
+            rec.provider,
+            rec.model_id,
+            rec.http_status,
+            rec.rate_limited,
+            rec.input_tokens,
+            rec.output_tokens,
+            rec.request_count,
+        )
+        return rec
+
+    def get_records(self) -> list[AIUsageRecord]:
+        with self._lock:
+            return list(self._records)
+
+
+UsageTracker = AIUsageTracker | FirestoreDailyUsageTracker | PostgresDailyUsageTracker
+
+
 def create_usage_tracker(
     settings: Any,
     store: Optional[Any] = None,
-) -> AIUsageTracker | FirestoreDailyUsageTracker:
-    """Create the configured daily AI usage tracker without falling back on Firestore errors."""
+) -> UsageTracker:
+    """Create the configured daily AI usage tracker without falling back on DB errors."""
     max_user = getattr(settings, "max_user_daily_ai_requests", 10)
     if settings.session_store in ("memory", "sqlite"):
         return AIUsageTracker(
@@ -338,8 +498,18 @@ def create_usage_tracker(
             max_user_daily_requests=max_user,
             client=client,
         )
+    if settings.session_store == "postgres":
+        db = getattr(store, "_db", None)
+        return PostgresDailyUsageTracker(
+            database_url=getattr(settings, "database_url", None),
+            max_daily_requests=settings.max_daily_ai_requests,
+            max_user_daily_requests=max_user,
+            connect_timeout=getattr(settings, "database_connect_timeout_seconds", 15),
+            db=db,
+        )
     raise ValueError(
-        f"Unsupported SESSION_STORE '{settings.session_store}'. Expected 'memory' or 'firestore'."
+        f"Unsupported SESSION_STORE '{settings.session_store}'. "
+        "Expected 'memory', 'sqlite', 'firestore', or 'postgres'."
     )
 
 
@@ -478,7 +648,7 @@ def call_with_bounded_retry(
     model_id: str,
     operation: str = "ai_request",
     automatic_continuation: Optional[bool] = None,
-    tracker: Optional[AIUsageTracker | FirestoreDailyUsageTracker] = None,
+    tracker: Optional[UsageTracker] = None,
     max_retries: int = 1,
     max_retry_delay_seconds: float = 2.0,
     sleep_fn: Callable[[float], None] = time.sleep,

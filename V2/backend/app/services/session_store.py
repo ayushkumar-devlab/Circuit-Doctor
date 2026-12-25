@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.models.session import DiagnosticSession
+from app.services.postgres import PostgresConfigurationError, PostgresDatabase
 
 
 class SessionStoreError(RuntimeError):
@@ -414,8 +415,229 @@ class SqliteSessionStore:
         return DiagnosticSession.model_validate_json(new_payload)
 
 
+class PostgresSessionStore:
+    """PostgreSQL-backed persistent session store using psycopg 3."""
+
+    def __init__(
+        self,
+        database_url: Optional[str],
+        ttl_seconds: int = 86400,
+        max_doc_bytes: int = 900_000,
+        *,
+        connect_timeout: int = 15,
+        db: Optional[PostgresDatabase] = None,
+    ) -> None:
+        self._ttl_seconds = max(1, ttl_seconds)
+        self._max_doc_bytes = max_doc_bytes
+        self._db = db or PostgresDatabase(database_url, connect_timeout=connect_timeout)
+        try:
+            with self._db.transaction() as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS circuit_doc_sessions (
+                        session_id TEXT PRIMARY KEY,
+                        version INTEGER NOT NULL,
+                        payload JSONB NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL,
+                        expires_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_circuit_doc_sessions_expires_at
+                    ON circuit_doc_sessions (expires_at)
+                    """
+                )
+        except PostgresConfigurationError:
+            raise
+        except Exception as exc:
+            raise SessionStoreUnavailableError(
+                f"PostgreSQL session store is unavailable: {type(exc).__name__}"
+            ) from exc
+
+    @staticmethod
+    def _normalize_dt(value: Any) -> datetime:
+        if isinstance(value, datetime):
+            return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+        if isinstance(value, str):
+            parsed = datetime.fromisoformat(value)
+            return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+        raise SessionStoreError("Invalid timestamp stored in PostgreSQL session record.")
+
+    def _serialize(self, session: DiagnosticSession) -> str:
+        payload_json = session.model_dump_json()
+        encoded_size = len(payload_json.encode("utf-8"))
+        if encoded_size > self._max_doc_bytes:
+            raise SessionStoreError(
+                f"Session document exceeds maximum allowed size ({encoded_size} > {self._max_doc_bytes} bytes)."
+            )
+        return payload_json
+
+    @staticmethod
+    def _deserialize(payload: Any) -> DiagnosticSession:
+        try:
+            if isinstance(payload, (str, bytes, bytearray)):
+                return DiagnosticSession.model_validate_json(payload)
+            return DiagnosticSession.model_validate(payload)
+        except ValidationError as exc:
+            raise SessionStoreError(f"Corrupted session data in PostgreSQL: {exc}") from exc
+
+    def create(self, session: DiagnosticSession) -> DiagnosticSession:
+        now = datetime.now(timezone.utc)
+        stored = session.model_copy(
+            update={"created_at": now, "updated_at": now, "version": 1}
+        )
+        expires_at = now + timedelta(seconds=self._ttl_seconds)
+        payload_json = self._serialize(stored)
+
+        try:
+            with self._db.transaction() as conn:
+                conn.execute(
+                    """
+                    DELETE FROM circuit_doc_sessions
+                    WHERE session_id IN (
+                        SELECT session_id
+                        FROM circuit_doc_sessions
+                        WHERE expires_at <= %s
+                        LIMIT 100
+                    )
+                    """,
+                    (now,),
+                )
+                row = conn.execute(
+                    """
+                    INSERT INTO circuit_doc_sessions (
+                        session_id, version, payload, created_at, updated_at, expires_at
+                    )
+                    VALUES (%s, %s, %s::jsonb, %s, %s, %s)
+                    ON CONFLICT (session_id) DO NOTHING
+                    RETURNING session_id
+                    """,
+                    (stored.session_id, 1, payload_json, now, now, expires_at),
+                ).fetchone()
+                if row is None:
+                    raise SessionConflictError(
+                        f"Session '{stored.session_id}' already exists."
+                    )
+        except SessionStoreError:
+            raise
+        except Exception as exc:
+            raise SessionStoreUnavailableError(
+                f"Failed to create session in PostgreSQL: {type(exc).__name__}"
+            ) from exc
+
+        return DiagnosticSession.model_validate_json(payload_json)
+
+    def get(self, session_id: str) -> DiagnosticSession:
+        now = datetime.now(timezone.utc)
+        expired = False
+        payload: Any = None
+        try:
+            with self._db.transaction() as conn:
+                row = conn.execute(
+                    """
+                    SELECT payload, expires_at
+                    FROM circuit_doc_sessions
+                    WHERE session_id = %s
+                    """,
+                    (session_id,),
+                ).fetchone()
+                if row is None:
+                    raise SessionNotFoundError("Session not found.")
+                payload, expires_raw = row
+                expires_at = self._normalize_dt(expires_raw)
+                if now >= expires_at:
+                    conn.execute(
+                        "DELETE FROM circuit_doc_sessions WHERE session_id = %s",
+                        (session_id,),
+                    )
+                    expired = True
+        except SessionStoreError:
+            raise
+        except Exception as exc:
+            raise SessionStoreUnavailableError(
+                f"Failed to load session from PostgreSQL: {type(exc).__name__}"
+            ) from exc
+
+        if expired:
+            raise SessionExpiredError("Session has expired.")
+        return self._deserialize(payload)
+
+    def update(
+        self, session: DiagnosticSession, expected_version: int
+    ) -> DiagnosticSession:
+        now = datetime.now(timezone.utc)
+        new_version = expected_version + 1
+        updated = session.model_copy(
+            update={"version": new_version, "updated_at": now}
+        )
+        new_payload_json = self._serialize(updated)
+        new_expires = now + timedelta(seconds=self._ttl_seconds)
+        expired = False
+
+        try:
+            with self._db.transaction() as conn:
+                conn.execute(
+                    """
+                    DELETE FROM circuit_doc_sessions
+                    WHERE session_id IN (
+                        SELECT session_id
+                        FROM circuit_doc_sessions
+                        WHERE expires_at <= %s
+                        LIMIT 100
+                    )
+                    """,
+                    (now,),
+                )
+                row = conn.execute(
+                    """
+                    SELECT version, expires_at
+                    FROM circuit_doc_sessions
+                    WHERE session_id = %s
+                    FOR UPDATE
+                    """,
+                    (session.session_id,),
+                ).fetchone()
+                if row is None:
+                    raise SessionNotFoundError("Session not found.")
+                current_version, expires_raw = row
+                expires_at = self._normalize_dt(expires_raw)
+                if now >= expires_at:
+                    conn.execute(
+                        "DELETE FROM circuit_doc_sessions WHERE session_id = %s",
+                        (session.session_id,),
+                    )
+                    expired = True
+                else:
+                    if int(current_version) != expected_version:
+                        raise SessionConflictError(
+                            f"Concurrent session update conflict (expected version {expected_version}, "
+                            f"found {current_version})."
+                        )
+                    conn.execute(
+                        """
+                        UPDATE circuit_doc_sessions
+                        SET version = %s, payload = %s::jsonb, updated_at = %s, expires_at = %s
+                        WHERE session_id = %s
+                        """,
+                        (new_version, new_payload_json, now, new_expires, session.session_id),
+                    )
+        except SessionStoreError:
+            raise
+        except Exception as exc:
+            raise SessionStoreUnavailableError(
+                f"Failed to update session in PostgreSQL: {type(exc).__name__}"
+            ) from exc
+
+        if expired:
+            raise SessionExpiredError("Session has expired.")
+        return DiagnosticSession.model_validate_json(new_payload_json)
+
+
 def create_session_store(settings: Settings) -> SessionStore:
-    """Create the configured session store without silently falling back on Firestore errors."""
+    """Create the configured session store without silently falling back on DB errors."""
     if settings.session_store == "memory":
         return InMemorySessionStore(ttl_seconds=settings.session_ttl_seconds)
     if settings.session_store == "sqlite":
@@ -429,6 +651,14 @@ def create_session_store(settings: Settings) -> SessionStore:
             ttl_seconds=settings.session_ttl_seconds,
             max_doc_bytes=settings.max_session_doc_bytes,
         )
+    if settings.session_store == "postgres":
+        return PostgresSessionStore(
+            database_url=settings.database_url,
+            ttl_seconds=settings.session_ttl_seconds,
+            max_doc_bytes=settings.max_session_doc_bytes,
+            connect_timeout=settings.database_connect_timeout_seconds,
+        )
     raise ValueError(
-        f"Unsupported SESSION_STORE '{settings.session_store}'. Expected 'memory', 'sqlite', or 'firestore'."
+        f"Unsupported SESSION_STORE '{settings.session_store}'. "
+        "Expected 'memory', 'sqlite', 'firestore', or 'postgres'."
     )

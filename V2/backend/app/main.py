@@ -16,6 +16,8 @@ from app.models.api import ErrorResponse, HealthResponse
 from app.routes.sessions import router as sessions_router
 from app.services.ai_usage import (
     FirestoreDailyUsageTracker,
+    PostgresDailyUsageTracker,
+    UsageTracker,
     create_usage_tracker,
 )
 from app.services.diagnostic_service import DiagnosticService
@@ -25,12 +27,14 @@ from app.services.guest_auth import GuestAuthenticator
 from app.services.iap_auth import IAPAuthenticator
 from app.services.rate_limit import (
     FirestoreRateLimiter,
+    PostgresRateLimiter,
     RateLimiter,
     create_rate_limiter,
 )
 from app.services.session_service import SessionService
 from app.services.session_store import (
     FirestoreSessionStore,
+    PostgresSessionStore,
     SessionStore,
     create_session_store,
 )
@@ -45,7 +49,7 @@ def create_app(
     iap_authenticator: Optional[IAPAuthenticator] = None,
     guest_authenticator: Optional[GuestAuthenticator] = None,
     rate_limiter: Optional[RateLimiter] = None,
-    usage_tracker: Optional[Any] = None,
+    usage_tracker: Optional[UsageTracker] = None,
 ) -> FastAPI:
     """Create and configure the Circuit Doc FastAPI application."""
     cfg = settings or get_settings()
@@ -64,24 +68,33 @@ def create_app(
             raise ValueError(
                 "IAP_AUTH_REQUIRED=true requires RATE_LIMIT_ENABLED=true."
             )
-    if production and cfg.session_store != "firestore":
-        raise ValueError("Production requires SESSION_STORE='firestore'.")
+    if production and cfg.session_store not in ("firestore", "postgres"):
+        raise ValueError("Production requires SESSION_STORE='firestore' or 'postgres'.")
     if production and not cfg.rate_limit_enabled:
         raise ValueError("Production requires RATE_LIMIT_ENABLED=true.")
-    elif cfg.session_store == "firestore" and not cfg.rate_limit_enabled:
+    elif cfg.session_store in ("firestore", "postgres") and not cfg.rate_limit_enabled:
         raise ValueError(
-            "SESSION_STORE='firestore' in public mode requires RATE_LIMIT_ENABLED=true."
+            f"SESSION_STORE='{cfg.session_store}' in public mode requires RATE_LIMIT_ENABLED=true."
         )
     resolved_guest_auth = guest_authenticator or GuestAuthenticator(cfg)
     resolved_store = store or create_session_store(cfg)
     resolved_usage_tracker = usage_tracker or create_usage_tracker(cfg, store=resolved_store)
     resolved_rate_limiter = rate_limiter or create_rate_limiter(cfg, store=resolved_store)
-    if production and not isinstance(resolved_store, FirestoreSessionStore):
-        raise ValueError("Production requires a Firestore-backed session store.")
-    if production and not isinstance(resolved_usage_tracker, FirestoreDailyUsageTracker):
-        raise ValueError("Production requires a Firestore-backed daily AI quota store.")
-    if production and not isinstance(resolved_rate_limiter, FirestoreRateLimiter):
-        raise ValueError("Production requires a Firestore-backed rate-limit store.")
+    if production:
+        if cfg.session_store == "firestore":
+            if not isinstance(resolved_store, FirestoreSessionStore):
+                raise ValueError("Production requires a Firestore-backed session store.")
+            if not isinstance(resolved_usage_tracker, FirestoreDailyUsageTracker):
+                raise ValueError("Production requires a Firestore-backed daily AI quota store.")
+            if not isinstance(resolved_rate_limiter, FirestoreRateLimiter):
+                raise ValueError("Production requires a Firestore-backed rate-limit store.")
+        elif cfg.session_store == "postgres":
+            if not isinstance(resolved_store, PostgresSessionStore):
+                raise ValueError("Production requires a PostgreSQL-backed session store.")
+            if not isinstance(resolved_usage_tracker, PostgresDailyUsageTracker):
+                raise ValueError("Production requires a PostgreSQL-backed daily AI quota store.")
+            if not isinstance(resolved_rate_limiter, PostgresRateLimiter):
+                raise ValueError("Production requires a PostgreSQL-backed rate-limit store.")
     if gemini_service is not None:
         resolved_perception = gemini_service
     elif cfg.ai_provider == "groq":

@@ -37,10 +37,10 @@ class GuestAuthenticator:
             self._secret_bytes = raw_secret.encode("utf-8")
         else:
             if not settings.iap_auth_required and (
-                settings.session_store == "firestore" or self._is_production
+                settings.session_store in ("firestore", "postgres") or self._is_production
             ):
                 raise GuestAuthConfigurationError(
-                    "GUEST_COOKIE_SECRET must be configured when running public Firestore mode."
+                    "GUEST_COOKIE_SECRET must be configured when running public Firestore or PostgreSQL mode."
                 )
             # Local dev / test fallback: ephemeral per-process CSPRNG key (never hardcoded)
             self._secret_bytes = secrets.token_bytes(32)
@@ -48,7 +48,7 @@ class GuestAuthenticator:
         if (
             not settings.iap_auth_required
             and (
-                settings.session_store == "firestore"
+                settings.session_store in ("firestore", "postgres")
                 or self._is_production
             )
             and not self._cookie_secure

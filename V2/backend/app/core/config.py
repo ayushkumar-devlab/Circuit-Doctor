@@ -49,6 +49,8 @@ class Settings:
     max_image_pixels: int = 4_000_000
     max_image_dimension: int = 4096
     session_store: str = "sqlite"
+    database_url: Optional[str] = None
+    database_connect_timeout_seconds: int = 15
     sqlite_db_path: str = str(
         Path(__file__).resolve().parent.parent.parent / "data" / "circuit_doc_sessions.db"
     )
@@ -106,6 +108,10 @@ def get_settings() -> Settings:
         max_image_pixels=int(os.getenv("MAX_IMAGE_PIXELS", "4000000")),
         max_image_dimension=int(os.getenv("MAX_IMAGE_DIMENSION", "4096")),
         session_store=os.getenv("SESSION_STORE", "sqlite").strip().lower(),
+        database_url=(os.getenv("DATABASE_URL") or "").strip() or None,
+        database_connect_timeout_seconds=max(
+            1, int(os.getenv("DATABASE_CONNECT_TIMEOUT_SECONDS", "15"))
+        ),
         sqlite_db_path=os.getenv(
             "SQLITE_DB_PATH",
             str(
