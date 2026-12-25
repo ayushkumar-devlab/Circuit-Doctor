@@ -279,3 +279,29 @@ test('apiClient handles health and structured HTTP error responses', async () =>
 
   globalThis.fetch = originalFetch
 })
+
+test('apiClient includes guest credentials and creates an authenticated demo session', async () => {
+  const { apiClient } = await import('./api.ts')
+  let requestUrl = ''
+  let requestInit: RequestInit | undefined
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestUrl = String(input)
+    requestInit = init
+    return new Response(
+      JSON.stringify({
+        session_id: 'sess_demo_test',
+        circuit_source: 'demo_example',
+      }),
+      { status: 201, headers: { 'content-type': 'application/json' } }
+    )
+  }) as typeof fetch
+
+  const session = await apiClient.createDemoSession()
+  assert.equal(session.session_id, 'sess_demo_test')
+  assert.equal(session.circuit_source, 'demo_example')
+  assert.ok(requestUrl.endsWith('/api/sessions/demo'))
+  assert.equal(requestInit?.method, 'POST')
+  assert.equal(requestInit?.credentials, 'include')
+
+  globalThis.fetch = originalFetch
+})

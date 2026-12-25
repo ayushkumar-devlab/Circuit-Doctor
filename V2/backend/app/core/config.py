@@ -20,6 +20,12 @@ DEFAULT_AI_PROVIDER = "gemini"
 SUPPORTED_AI_PROVIDERS = ("gemini", "groq")
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
+LOCAL_ENVIRONMENTS = frozenset({"", "local", "development", "dev", "test", "testing"})
+
+
+def is_production_environment(environment: Optional[str]) -> bool:
+    """Treat only explicitly local/test environment names as non-production."""
+    return (environment or "local").strip().lower() not in LOCAL_ENVIRONMENTS
 
 
 @dataclass(frozen=True)
@@ -54,6 +60,11 @@ class Settings:
     iap_jwt_audience: Optional[str] = None
     iap_certs_url: str = "https://www.gstatic.com/iap/verify/public_key"
     iap_certs_cache_ttl_seconds: int = 3600
+    app_environment: str = "local"
+    guest_cookie_secret: Optional[str] = None
+    guest_cookie_name: str = "circuit_doc_guest"
+    guest_cookie_ttl_seconds: int = 604800
+    guest_cookie_secure: bool = False
     rate_limit_enabled: bool = True
     rate_limit_window_seconds: int = 60
     rate_limit_max_requests: int = 10
@@ -115,6 +126,14 @@ def get_settings() -> Settings:
         iap_certs_cache_ttl_seconds=int(
             os.getenv("IAP_CERTS_CACHE_TTL_SECONDS", "3600")
         ),
+        app_environment=os.getenv("APP_ENVIRONMENT", "local").strip().lower(),
+        guest_cookie_secret=os.getenv("GUEST_COOKIE_SECRET") or None,
+        guest_cookie_name=os.getenv("GUEST_COOKIE_NAME", "circuit_doc_guest").strip()
+        or "circuit_doc_guest",
+        guest_cookie_ttl_seconds=int(
+            os.getenv("GUEST_COOKIE_TTL_SECONDS", "604800")
+        ),
+        guest_cookie_secure=_parse_bool(os.getenv("GUEST_COOKIE_SECURE"), False),
         rate_limit_enabled=_parse_bool(os.getenv("RATE_LIMIT_ENABLED"), True),
         rate_limit_window_seconds=int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60")),
         rate_limit_max_requests=int(os.getenv("RATE_LIMIT_MAX_REQUESTS", "10")),

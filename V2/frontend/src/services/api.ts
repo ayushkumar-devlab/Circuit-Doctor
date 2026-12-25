@@ -89,7 +89,10 @@ async function parseResponse<T>(res: Response): Promise<T> {
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, init)
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      credentials: 'include',
+    })
   } catch {
     throw new ApiError(
       0,
@@ -119,6 +122,12 @@ export const apiClient = {
     return requestJson<CreateSessionResponse>('/api/sessions', {
       method: 'POST',
       body: form,
+    })
+  },
+
+  createDemoSession(): Promise<SessionDetailResponse> {
+    return requestJson<SessionDetailResponse>('/api/sessions/demo', {
+      method: 'POST',
     })
   },
 

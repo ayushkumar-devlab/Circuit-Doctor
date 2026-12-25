@@ -158,6 +158,7 @@ export function ConfirmationPage({
   const inputsLocked = submitting || savedConfirmedOnServer
   const isManualSource = session.circuit_source === 'student_manual'
   const isManualMode = session.diagnostic_mode === 'manual_only'
+  const isDemo = session.circuit_source === 'demo_example'
 
   return (
     <div className="space-y-6">
@@ -198,13 +199,17 @@ export function ConfirmationPage({
             aria-hidden="true"
           />
           <div className="text-sm">
-            <p className="font-semibold text-warning">
-              {isManualSource
+            <h2 className="font-semibold text-warning">
+              {isDemo
+                ? 'Prepared NE555 Demo — Review and Confirm'
+                : isManualSource
                 ? 'Student-Entered Circuit — Confirmation Required'
                 : 'Confirmation Required — Circuit Not Yet Verified'}
-            </p>
+            </h2>
             <p className="text-text-muted mt-0.5">
-              {isManualSource
+              {isDemo
+                ? 'Review the prepared 5 V circuit, component values, and all 12 connections. The timing values below are calculated examples, not measurements from physical hardware.'
+                : isManualSource
                 ? 'Review your manually entered components, tolerances, and connections below before starting deterministic diagnosis.'
                 : 'Review the AI-perceived components, values, and connections below. Correct any missing or misread values before starting electrical diagnosis.'}
             </p>
@@ -422,6 +427,59 @@ export function ConfirmationPage({
         </ChamferPanel>
       </div>
 
+      {isDemo && session.software_analysis && (
+        <ChamferPanel
+          label="CALCULATED NE555 TIMING EXAMPLE"
+          rightSlot={
+            <span className="px-2 py-0.5 text-[10px] font-mono uppercase border border-info/50 bg-info/10 text-info rounded-sm">
+              Calculated — Not Hardware Measurements
+            </span>
+          }
+        >
+          {session.software_analysis.supported ? (
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div>
+                  <div className="text-text-muted">Frequency</div>
+                  <div className="font-mono text-primary">
+                    {session.software_analysis.frequency_hz} Hz
+                  </div>
+                </div>
+                <div>
+                  <div className="text-text-muted">Period</div>
+                  <div className="font-mono text-text">
+                    {((session.software_analysis.period_s ?? 0) * 1000).toFixed(2)} ms
+                  </div>
+                </div>
+                <div>
+                  <div className="text-text-muted">HIGH time</div>
+                  <div className="font-mono text-text">
+                    {((session.software_analysis.t_high_s ?? 0) * 1000).toFixed(2)} ms
+                  </div>
+                </div>
+                <div>
+                  <div className="text-text-muted">LOW time</div>
+                  <div className="font-mono text-text">
+                    {((session.software_analysis.t_low_s ?? 0) * 1000).toFixed(2)} ms
+                  </div>
+                </div>
+                <div>
+                  <div className="text-text-muted">Duty cycle</div>
+                  <div className="font-mono text-text">
+                    {session.software_analysis.output_waveform_duty_cycle}%
+                  </div>
+                </div>
+              </div>
+              <p className="text-text-muted">{session.software_analysis.notes}</p>
+            </div>
+          ) : (
+            <p className="text-xs text-text-muted">
+              {session.software_analysis.notes}
+            </p>
+          )}
+        </ChamferPanel>
+      )}
+
       <ChamferPanel
         label="DETECTED COMPONENTS"
         rightSlot={
@@ -600,7 +658,9 @@ export function ConfirmationPage({
               className="chamfer inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-bg font-semibold text-sm hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-              Confirm Circuit &amp; Start Manual Diagnosis
+              {isDemo
+                ? 'Confirm Circuit & Start NE555 Demo'
+                : 'Confirm Circuit & Start Manual Diagnosis'}
             </button>
           ) : (
             <>
@@ -632,11 +692,19 @@ export function ConfirmationPage({
         open={dialogOpen}
         title="Confirm Circuit Model"
         description={
-          isManualMode
+          isDemo
+            ? 'Confirm the prepared NE555 example to start deterministic tests. No AI provider is used, and the calculated timing values are not physical measurements.'
+            : isManualMode
             ? 'Confirming locks this student-entered circuit model for deterministic backend diagnostics (no AI calls). Proceed?'
             : 'Confirming locks this circuit structure as the reference for backend hypothesis generation and deterministic test expectations. Proceed?'
         }
-        confirmLabel={isManualMode ? 'Confirm & Start Manual Mode' : 'Confirm & Generate Tests'}
+        confirmLabel={
+          isDemo
+            ? 'Confirm & Start Deterministic Demo'
+            : isManualMode
+              ? 'Confirm & Start Manual Mode'
+              : 'Confirm & Generate Tests'
+        }
         busy={submitting}
         onConfirm={() => handleConfirm(isManualMode)}
         onCancel={() => setDialogOpen(false)}

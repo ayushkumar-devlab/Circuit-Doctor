@@ -14,6 +14,8 @@ os.environ["IAP_AUTH_REQUIRED"] = "false"
 os.environ.pop("GEMINI_API_KEY", None)
 os.environ.pop("GROQ_API_KEY", None)
 
+from fastapi import Request, Response  # noqa: E402
+
 from app.main import app  # noqa: E402
 from app.models.circuit import CircuitModel, ClaimTag  # noqa: E402
 from app.models.session import (  # noqa: E402
@@ -25,9 +27,22 @@ from app.services.session_store import generate_session_id  # noqa: E402
 
 
 @app.post("/__e2e__/pending-session", include_in_schema=False)
-def create_pending_session() -> dict[str, str]:
+def create_pending_session(request: Request, response: Response) -> dict[str, str]:
+    ga = app.state.guest_authenticator
+    guest_id, new_token = ga.resolve_or_issue_guest(request.cookies)
+    if new_token is not None:
+        response.set_cookie(
+            key=ga.cookie_name,
+            value=new_token,
+            max_age=ga.ttl_seconds,
+            httponly=True,
+            secure=ga.cookie_secure,
+            samesite="lax",
+            path="/",
+        )
     session = DiagnosticSession(
         session_id=generate_session_id(),
+        owner_id=guest_id,
         problem_description="NE555 astable output does not blink",
         detected_circuit=CircuitModel(
             topology="Pending perception",

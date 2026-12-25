@@ -15,8 +15,14 @@ class RateLimitStoreUnavailableError(RuntimeError):
     """Raised when the persistent rate-limit store cannot be reached."""
 
 
+class RateLimitIdentityError(RuntimeError):
+    """Raised when a rate-limit operation has no verified identity."""
+
+
 def _user_bucket_key(user_id: Optional[str]) -> str:
-    raw = (user_id or "anonymous").strip() or "anonymous"
+    raw = (user_id or "").strip()
+    if not raw:
+        raise RateLimitIdentityError("A verified identity is required for rate limiting.")
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 

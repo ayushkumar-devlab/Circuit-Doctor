@@ -16,7 +16,7 @@ export type ClaimTag = 'OBSERVED' | 'STUDENT_ENTERED' | 'ASSUMED'
 
 export type DiagnosticMode = 'ai' | 'manual_only'
 
-export type CircuitSource = 'ai_perceived' | 'student_manual'
+export type CircuitSource = 'ai_perceived' | 'student_manual' | 'demo_example'
 
 export type HypothesisStatus = 'open' | 'supported' | 'weakened' | 'eliminated'
 

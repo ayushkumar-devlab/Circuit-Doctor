@@ -115,6 +115,15 @@ export function DiagnosticWorkspacePage({
         </div>
       </div>
 
+      {session.circuit_source === 'demo_example' && (
+        <div className="border border-info/50 bg-info/10 p-3 rounded-sm text-xs text-text">
+          <strong className="text-info">Prepared NE555 Demo:</strong>{' '}
+          Component values and theoretical timing are calculated example data.
+          Enter measurements from real hardware only if you have built and tested
+          the circuit; demo values are not physical measurements.
+        </div>
+      )}
+
       {/* 3-Column Debugging Lab (stacks below 1024px in order: test+form, hypotheses, circuit) */}
       <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr_320px] gap-5 items-start">
         {/* Left Column: Circuit Overview (order-4 on mobile, order-1 on desktop) */}

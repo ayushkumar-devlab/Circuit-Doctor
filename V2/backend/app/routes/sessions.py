@@ -20,6 +20,7 @@ from app.services.ai_usage import (
     AIProviderUnavailableError,
     AIQuotaExceededError,
     AIRateLimitError,
+    AIUsageIdentityError,
     AIUsageStoreUnavailableError,
 )
 from app.services.diagnostic_service import DiagnosticValidationError
@@ -36,6 +37,7 @@ from app.services.iap_auth import (
 from app.services.image_service import ImageValidationError
 from app.services.rate_limit import (
     RateLimiter,
+    RateLimitIdentityError,
     RateLimitExceededError,
     RateLimitStoreUnavailableError,
 )
@@ -68,19 +70,34 @@ def get_rate_limiter(request: Request) -> RateLimiter:
     return request.app.state.rate_limiter
 
 
-def get_current_user(request: Request) -> Optional[AuthenticatedUser]:
-    try:
-        return request.app.state.iap_authenticator.authenticate_headers(request.headers)
-    except IAPUnauthorizedError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(exc),
-        ) from exc
-    except IAPConfigurationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service is misconfigured or unavailable.",
-        ) from exc
+def get_current_user(request: Request) -> AuthenticatedUser:
+    iap_auth = request.app.state.iap_authenticator
+    if iap_auth.required:
+        try:
+            user = iap_auth.authenticate_headers(request.headers)
+            if user is None:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Missing IAP authentication assertion.",
+                )
+            return user
+        except IAPUnauthorizedError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=str(exc),
+            ) from exc
+        except IAPConfigurationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication service is misconfigured or unavailable.",
+            ) from exc
+
+    guest_id, new_token = request.app.state.guest_authenticator.resolve_or_issue_guest(
+        request.cookies
+    )
+    if new_token is not None:
+        request.state.pending_guest_cookie = new_token
+    return AuthenticatedUser(sub=guest_id)
 
 
 async def _read_upload_bounded(upload: UploadFile, max_bytes: int) -> bytes:
@@ -103,6 +120,11 @@ async def _read_upload_bounded(upload: UploadFile, max_bytes: int) -> bytes:
 
 
 def _map_domain_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, (AIUsageIdentityError, RateLimitIdentityError)):
+        return HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Verified identity is required.",
+        )
     if isinstance(exc, (BadRequestError, ImageValidationError)):
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     if isinstance(exc, SessionNotFoundError):
@@ -158,6 +180,22 @@ def _map_domain_error(exc: Exception) -> HTTPException:
 
 
 @router.post(
+    "/demo",
+    response_model=SessionDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_demo_session(
+    service: SessionService = Depends(get_session_service),
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> SessionDetailResponse:
+    """Create a deterministic NE555 astable demo session bound to the current owner (zero AI calls/quota)."""
+    try:
+        return service.create_demo_session(owner_id=user.sub)
+    except Exception as exc:
+        raise _map_domain_error(exc) from exc
+
+
+@router.post(
     "",
     response_model=CreateSessionResponse,
     status_code=status.HTTP_201_CREATED,
@@ -169,9 +207,9 @@ async def create_session(
     settings: Settings = Depends(get_settings_dep),
     service: SessionService = Depends(get_session_service),
     rate_limiter: RateLimiter = Depends(get_rate_limiter),
-    user: Optional[AuthenticatedUser] = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> CreateSessionResponse | JSONResponse:
-    owner_id = user.sub if user else None
+    owner_id = user.sub
     try:
         await run_in_threadpool(
             rate_limiter.check_and_consume,
@@ -214,9 +252,9 @@ async def retry_perception(
     settings: Settings = Depends(get_settings_dep),
     service: SessionService = Depends(get_session_service),
     rate_limiter: RateLimiter = Depends(get_rate_limiter),
-    user: Optional[AuthenticatedUser] = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> CreateSessionResponse | JSONResponse:
-    owner_id = user.sub if user else None
+    owner_id = user.sub
     try:
         await run_in_threadpool(
             rate_limiter.check_and_consume,
@@ -257,9 +295,9 @@ def submit_manual_circuit(
     body: ManualCircuitRequest,
     service: SessionService = Depends(get_session_service),
     rate_limiter: RateLimiter = Depends(get_rate_limiter),
-    user: Optional[AuthenticatedUser] = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> CreateSessionResponse:
-    owner_id = user.sub if user else None
+    owner_id = user.sub
     try:
         rate_limiter.check_and_consume(user_id=owner_id, action="manual_circuit")
         return service.submit_manual_circuit(
@@ -280,9 +318,9 @@ def confirm_session(
     body: ConfirmSessionRequest,
     service: SessionService = Depends(get_session_service),
     rate_limiter: RateLimiter = Depends(get_rate_limiter),
-    user: Optional[AuthenticatedUser] = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> ConfirmSessionResponse:
-    owner_id = user.sub if user else None
+    owner_id = user.sub
     try:
         rate_limiter.check_and_consume(user_id=owner_id, action="confirm_session")
         return service.confirm_session(
@@ -304,9 +342,9 @@ def submit_observation(
     body: ObservationRequest,
     service: SessionService = Depends(get_session_service),
     rate_limiter: RateLimiter = Depends(get_rate_limiter),
-    user: Optional[AuthenticatedUser] = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> ObservationResponse:
-    owner_id = user.sub if user else None
+    owner_id = user.sub
     try:
         rate_limiter.check_and_consume(user_id=owner_id, action="submit_observation")
         return service.submit_observation(
@@ -323,9 +361,9 @@ def submit_observation(
 def get_session(
     session_id: str,
     service: SessionService = Depends(get_session_service),
-    user: Optional[AuthenticatedUser] = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> SessionDetailResponse:
-    owner_id = user.sub if user else None
+    owner_id = user.sub
     try:
         return service.get_session(session_id, owner_id=owner_id)
     except Exception as exc:
@@ -339,9 +377,9 @@ def get_session(
 def get_session_report(
     session_id: str,
     service: SessionService = Depends(get_session_service),
-    user: Optional[AuthenticatedUser] = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> SessionReportResponse:
-    owner_id = user.sub if user else None
+    owner_id = user.sub
     try:
         return service.get_report(session_id, owner_id=owner_id)
     except Exception as exc:

@@ -16,10 +16,12 @@ from app.models.hypothesis import Hypothesis, HypothesisStatus, HypothesisUpdate
 from app.models.perception import CircuitPerceptionResponse, TopologyAssessment
 from app.models.session import TestStep
 from app.services.ai_usage import (
+    AIUsageIdentityError,
     AIQuotaExceededError,
     AIRateLimitError,
     AIUsageTracker,
     call_with_bounded_retry,
+    scoped_usage_user,
 )
 from app.services.gemini_service import CircuitPerceptionResult
 from app.services.session_store import InMemorySessionStore
@@ -95,6 +97,164 @@ class _StubDiag:
 
 
 class TestFreeTierPolicy(unittest.TestCase):
+    def test_guest_daily_quotas_are_independent_and_global_limit_spans_guests(self):
+        tracker = AIUsageTracker(max_daily_requests=2, max_user_daily_requests=1)
+
+        class _QuotaPerceptionService:
+            def __init__(self):
+                self.calls = 0
+
+            def perceive_circuit(self, raw_image_bytes: bytes, problem_description: str):
+                tracker.reserve_daily_slot()
+                self.calls += 1
+                return _StubPerc().perceive_circuit(raw_image_bytes, problem_description)
+
+        cfg = Settings(
+            session_store="memory",
+            gemini_api_key="test-key",
+            max_daily_ai_requests=2,
+            max_user_daily_ai_requests=1,
+            rate_limit_enabled=False,
+            guest_cookie_secret="test-guest-daily-quota-secret-at-least-32-bytes",
+        )
+        perception = _QuotaPerceptionService()
+        app = create_app(
+            settings=cfg,
+            store=InMemorySessionStore(),
+            gemini_service=perception,
+            diagnostic_service=_StubDiag(),
+            usage_tracker=tracker,
+        )
+        guest_a = TestClient(app)
+        guest_b = TestClient(app)
+        guest_c = TestClient(app)
+
+        first_a = guest_a.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Guest A first request", "owner_id": "spoofed-guest-b"},
+            headers={"X-Guest-ID": "spoofed-guest-b", "X-Owner-ID": "spoofed-guest-b"},
+        )
+        self.assertEqual(first_a.status_code, 201)
+        self.assertEqual(tracker.daily_count, 1)
+
+        second_a = guest_a.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Guest A exceeds per-guest limit", "owner_id": "spoofed-guest-b"},
+            headers={"X-Guest-ID": "spoofed-guest-b", "X-Owner-ID": "spoofed-guest-b"},
+        )
+        self.assertEqual(second_a.status_code, 429)
+        self.assertEqual(perception.calls, 1)
+
+        first_b = guest_b.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Guest B independent quota", "owner_id": "spoofed-guest-a"},
+            headers={"X-Guest-ID": "spoofed-guest-a", "X-Owner-ID": "spoofed-guest-a"},
+        )
+        self.assertEqual(first_b.status_code, 201)
+        self.assertEqual(tracker.daily_count, 2)
+
+        first_c = guest_c.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Guest C hits global limit"},
+        )
+        self.assertEqual(first_c.status_code, 429)
+        self.assertEqual(perception.calls, 2)
+        self.assertEqual(tracker.daily_count, 2)
+
+    def test_demo_and_manual_only_observations_consume_no_ai_quota(self):
+        tracker = AIUsageTracker(max_daily_requests=5, max_user_daily_requests=2)
+
+        class _NeverAI:
+            def perceive_circuit(self, *_args, **_kwargs):
+                raise AssertionError("Demo/manual workflow must not call perception AI")
+
+        class _NeverDiagnostic:
+            def generate_initial_diagnosis(self, **_kwargs):
+                raise AssertionError("Demo/manual workflow must not call diagnostic AI")
+
+            def generate_followup_diagnosis(self, **_kwargs):
+                raise AssertionError("Demo/manual workflow must not call diagnostic AI")
+
+        cfg = Settings(
+            session_store="memory",
+            rate_limit_enabled=False,
+            guest_cookie_secret="test-demo-zero-quota-secret-at-least-32-bytes-long",
+        )
+        store = InMemorySessionStore()
+        app = create_app(
+            settings=cfg,
+            store=store,
+            gemini_service=_NeverAI(),
+            diagnostic_service=_NeverDiagnostic(),
+            usage_tracker=tracker,
+        )
+        client = TestClient(app)
+        demo = client.post("/api/sessions/demo")
+        self.assertEqual(demo.status_code, 201)
+        session_id = demo.json()["session_id"]
+        session_before = store.get(session_id)
+        self.assertEqual(session_before.ai_request_count, 0)
+        self.assertEqual(session_before.diagnostic_mode, "manual_only")
+        self.assertIsNone(session_before.confirmed_circuit)
+        self.assertEqual(session_before.initial_diagnosis_state, "pending")
+        self.assertEqual(demo.json()["tests"], [])
+        self.assertEqual(len(demo.json()["detected_circuit"]["connections"]), 12)
+        self.assertTrue(demo.json()["software_analysis"]["supported"])
+
+        other_guest = TestClient(app)
+        self.assertEqual(
+            other_guest.get(f"/api/sessions/{session_id}").status_code, 404
+        )
+        self.assertEqual(
+            other_guest.get(f"/api/sessions/{session_id}/report").status_code, 404
+        )
+
+        confirmed = client.post(
+            f"/api/sessions/{session_id}/confirm",
+            json={
+                "circuit_model": demo.json()["detected_circuit"],
+                "manual_only": True,
+            },
+        )
+        self.assertEqual(confirmed.status_code, 200)
+        first_test = confirmed.json()["first_test"]
+
+        observation = client.post(
+            f"/api/sessions/{session_id}/observations",
+            json={
+                "test_id": first_test["test_id"],
+                "measured_value": first_test["expected_numeric"],
+                "unit": first_test["expected_unit"],
+            },
+        )
+        self.assertEqual(observation.status_code, 200)
+        self.assertEqual(tracker.daily_count, 0)
+        self.assertEqual(store.get(session_id).ai_request_count, 0)
+        report = client.get(f"/api/sessions/{session_id}/report")
+        self.assertEqual(report.status_code, 200)
+        self.assertEqual(report.json()["circuit_source"], "demo_example")
+        self.assertEqual(len(report.json()["connections"]), 12)
+        self.assertEqual(len(report.json()["measurements"]), 1)
+
+    def test_daily_quota_requires_a_verified_identity(self):
+        memory_tracker = AIUsageTracker()
+        with self.assertRaises(AIUsageIdentityError):
+            memory_tracker.reserve_daily_slot()
+
+        from app.services.ai_usage import FirestoreDailyUsageTracker
+
+        class _ShouldNotBeUsedClient:
+            def collection(self, _name):
+                raise AssertionError("Quota identity must be checked before Firestore access")
+
+        firestore_tracker = FirestoreDailyUsageTracker(client=_ShouldNotBeUsedClient())
+        with self.assertRaises(AIUsageIdentityError):
+            firestore_tracker.reserve_daily_slot()
+
     def test_daily_budget_exhaustion_returns_429(self):
         import json
         from app.services.gemini_service import GeminiService
@@ -200,7 +360,11 @@ class TestFreeTierPolicy(unittest.TestCase):
         self.assertIn("follow-up AI request limit", body["ai_followup_error"])
 
     def test_bounded_429_retry_respects_retry_after_and_records_usage(self):
-        tracker = AIUsageTracker(max_daily_requests=25)
+        tracker = AIUsageTracker(max_daily_requests=25, max_user_daily_requests=25)
+
+        def call_for_test_identity(*args, **kwargs):
+            with scoped_usage_user("bounded-retry-test-user"):
+                return call_with_bounded_retry(*args, **kwargs)
 
         class _RateLimitExc(Exception):
             def __init__(self, headers):
@@ -219,7 +383,7 @@ class TestFreeTierPolicy(unittest.TestCase):
                 usage=SimpleNamespace(prompt_tokens=42, completion_tokens=18)
             )
 
-        res = call_with_bounded_retry(
+        res = call_for_test_identity(
             _flaky_then_ok,
             provider="gemini",
             model_id="gemini-3.8-flash",
@@ -247,7 +411,7 @@ class TestFreeTierPolicy(unittest.TestCase):
             raise _RateLimitExc(httpx.Headers({"Retry-After": "10.0"}))
 
         with self.assertRaises(AIRateLimitError):
-            call_with_bounded_retry(
+            call_for_test_identity(
                 _exceeds_cap,
                 provider="groq",
                 model_id="qwen/qwen3.8-27b",
@@ -269,7 +433,7 @@ class TestFreeTierPolicy(unittest.TestCase):
                 raise _RateLimitExc(httpx.Headers({"retry-after": "0.75"}))
             return SimpleNamespace()
 
-        call_with_bounded_retry(
+        call_for_test_identity(
             _httpx_within_cap,
             provider="gemini",
             model_id="gemini-3.8-flash",
@@ -293,7 +457,7 @@ class TestFreeTierPolicy(unittest.TestCase):
                 raise _RateLimitExc({"Retry-After": http_date})
             return SimpleNamespace()
 
-        call_with_bounded_retry(
+        call_for_test_identity(
             _date_within_cap,
             provider="gemini",
             model_id="gemini-3.8-flash",
@@ -314,7 +478,7 @@ class TestFreeTierPolicy(unittest.TestCase):
             raise _RateLimitExc({})
 
         with self.assertRaises(AIRateLimitError):
-            call_with_bounded_retry(
+            call_for_test_identity(
                 _missing_header,
                 provider="groq",
                 model_id="qwen/qwen3.8-27b",
@@ -336,7 +500,7 @@ class TestFreeTierPolicy(unittest.TestCase):
                 raise _RateLimitExc({"Retry-After": "not-valid-or-negative"})
             return SimpleNamespace()
 
-        call_with_bounded_retry(
+        call_for_test_identity(
             _invalid_header,
             provider="gemini",
             model_id="gemini-3.8-flash",
@@ -384,7 +548,11 @@ class TestFreeTierPolicy(unittest.TestCase):
             diagnostic_service=_NoopDiag(),
         )
         with self.assertRaises(GeminiServiceError):
-            svc_fail_perc.create_session(raw_image_bytes=_png_bytes(), problem="LED off")
+            svc_fail_perc.create_session(
+                raw_image_bytes=_png_bytes(),
+                problem="LED off",
+                owner_id="free-tier-test-owner",
+            )
         self.assertEqual(perc_fail.seen_count_in_store, 1)
         self.assertEqual(len(store._items), 1)
         failed_sid = next(iter(store._items))
@@ -439,12 +607,20 @@ class TestFreeTierPolicy(unittest.TestCase):
             gemini_service=perc2,
             diagnostic_service=diag2,
         )
-        created = svc2.create_session(raw_image_bytes=_png_bytes(), problem="LED off")
+        created = svc2.create_session(
+            raw_image_bytes=_png_bytes(),
+            problem="LED off",
+            owner_id="free-tier-test-owner",
+        )
         sid = created.session_id
         self.assertEqual(perc2.seen_count_in_store, 1)
         self.assertEqual(store2.get(sid).ai_request_count, 1)
 
-        svc2.confirm_session(session_id=sid, client_circuit_model=created.circuit_model)
+        svc2.confirm_session(
+            session_id=sid,
+            client_circuit_model=created.circuit_model,
+            owner_id="free-tier-test-owner",
+        )
         self.assertEqual(diag2.seen_init_count, 2)
         self.assertEqual(store2.get(sid).ai_request_count, 2)
 
@@ -452,6 +628,7 @@ class TestFreeTierPolicy(unittest.TestCase):
         obs_res = svc2.submit_observation(
             session_id=sid,
             req=ObservationRequest(test_id="T1", measured_value=9.0, unit=MeasurementUnit.V),
+            owner_id="free-tier-test-owner",
         )
         self.assertEqual(obs_res.verdict.verdict.value, "MATCH")
         self.assertIsNotNone(obs_res.ai_followup_error)
@@ -466,6 +643,7 @@ class TestFreeTierPolicy(unittest.TestCase):
         obs_blocked = svc2.submit_observation(
             session_id=sid,
             req=ObservationRequest(test_id="T1", measured_value=9.0, unit=MeasurementUnit.V),
+            owner_id="free-tier-test-owner",
         )
         self.assertEqual(diag2.followup_calls, prev_fu_calls)
         self.assertIn("Session AI request limit", obs_blocked.ai_followup_error or "")
@@ -562,21 +740,21 @@ class TestFreeTierPolicy(unittest.TestCase):
         )
 
         # 1. Missing daily doc starts at 0 -> increments to 1
-        self.assertEqual(tracker.reserve_daily_slot(), 1)
+        self.assertEqual(tracker.reserve_daily_slot(user_id="quota-test-user"), 1)
         doc_day1 = fake_fs.collections["ai_usage_daily"]["2026-11-28"]
         self.assertEqual(doc_day1["count"], 1)
         self.assertEqual(set(doc_day1.keys()), {"count", "updated_at", "schema_version"})
 
         # 2. Second reservation reaches cap (2)
-        self.assertEqual(tracker.reserve_daily_slot(), 2)
+        self.assertEqual(tracker.reserve_daily_slot(user_id="quota-test-user"), 2)
 
         # 3. Third reservation at limit is rejected
         with self.assertRaises(AIQuotaExceededError):
-            tracker.reserve_daily_slot()
+            tracker.reserve_daily_slot(user_id="quota-test-user")
 
         # 4. UTC date rollover uses separate daily document
         current_dt[0] = datetime(2026, 11, 29, 0, 0, 5, tzinfo=timezone.utc)
-        self.assertEqual(tracker.reserve_daily_slot(), 1)
+        self.assertEqual(tracker.reserve_daily_slot(user_id="quota-test-user"), 1)
         self.assertEqual(fake_fs.collections["ai_usage_daily"]["2026-11-29"]["count"], 1)
 
         # 5. Concurrent reservations cannot exceed limit
@@ -591,7 +769,7 @@ class TestFreeTierPolicy(unittest.TestCase):
 
         def _worker():
             try:
-                results.append(conc_tracker.reserve_daily_slot())
+                results.append(conc_tracker.reserve_daily_slot(user_id="quota-test-user"))
             except AIQuotaExceededError as exc:
                 errors.append(exc)
 
@@ -615,15 +793,16 @@ class TestFreeTierPolicy(unittest.TestCase):
             raise _Exc429("429")
 
         # Attempt 1 uses slot 1; retry attempt 2 is blocked by AIQuotaExceededError (never calls _always_429 again)
-        with self.assertRaises(AIQuotaExceededError):
-            call_with_bounded_retry(
-                _always_429,
-                provider="gemini",
-                model_id="gemini-3.8-flash",
-                tracker=retry_tracker,
-                max_retries=1,
-                sleep_fn=lambda _: None,
-            )
+        with scoped_usage_user("retry-quota-test-user"):
+            with self.assertRaises(AIQuotaExceededError):
+                call_with_bounded_retry(
+                    _always_429,
+                    provider="gemini",
+                    model_id="gemini-3.8-flash",
+                    tracker=retry_tracker,
+                    max_retries=1,
+                    sleep_fn=lambda _: None,
+                )
         self.assertEqual(calls["n"], 1)
 
         # 7. Groq outbound call reserves 1 daily slot (no double count) & failed call still consumes slot
@@ -639,8 +818,9 @@ class TestFreeTierPolicy(unittest.TestCase):
             ),
             usage_tracker=groq_tracker,
         )
-        with self.assertRaises(Exception):
-            groq_svc.perceive_circuit(_png_bytes(), "LED off")
+        with scoped_usage_user("groq-quota-test-user"):
+            with self.assertRaises(Exception):
+                groq_svc.perceive_circuit(_png_bytes(), "LED off")
         self.assertEqual(groq_tracker.daily_count, 1)
 
         # 8. Firestore transaction failure fails closed (HTTP 503) and never falls back to memory
@@ -654,7 +834,7 @@ class TestFreeTierPolicy(unittest.TestCase):
             client=_BrokenFS(),
         )
         with self.assertRaises(AIUsageStoreUnavailableError):
-            broken_tracker.reserve_daily_slot()
+            broken_tracker.reserve_daily_slot(user_id="quota-test-user")
 
         with patch("google.cloud.firestore.Client", side_effect=RuntimeError("No ADC")):
             with self.assertRaises(AIUsageStoreUnavailableError):
@@ -750,30 +930,32 @@ class TestFreeTierPolicy(unittest.TestCase):
             ),
         )
         tracker = AIUsageTracker(max_daily_requests=2)
-        with self.assertRaises(AIRateLimitError):
-            call_with_bounded_retry(
-                lambda: client_429.interactions.create(model="gemini-3.8-flash", input="hi"),
-                provider="gemini",
-                model_id="gemini-3.8-flash",
-                tracker=tracker,
-                max_retries=1,
-                max_retry_delay_seconds=1.0,
-                sleep_fn=lambda _: None,
-            )
+        with scoped_usage_user("gemini-sdk-retry-test-user"):
+            with self.assertRaises(AIRateLimitError):
+                call_with_bounded_retry(
+                    lambda: client_429.interactions.create(model="gemini-3.8-flash", input="hi"),
+                    provider="gemini",
+                    model_id="gemini-3.8-flash",
+                    tracker=tracker,
+                    max_retries=1,
+                    max_retry_delay_seconds=1.0,
+                    sleep_fn=lambda _: None,
+                )
         # 1 initial attempt + 1 Circuit Doc retry = 2 HTTP calls, 2 daily slots
         self.assertEqual(len(calls_429), 2)
         self.assertEqual(tracker.daily_count, 2)
 
         # Next attempt is blocked before HTTP transmission
-        with self.assertRaises(AIQuotaExceededError):
-            call_with_bounded_retry(
-                lambda: client_429.interactions.create(model="gemini-3.8-flash", input="hi"),
-                provider="gemini",
-                model_id="gemini-3.8-flash",
-                tracker=tracker,
-                max_retries=1,
-                sleep_fn=lambda _: None,
-            )
+        with scoped_usage_user("gemini-sdk-retry-test-user"):
+            with self.assertRaises(AIQuotaExceededError):
+                call_with_bounded_retry(
+                    lambda: client_429.interactions.create(model="gemini-3.8-flash", input="hi"),
+                    provider="gemini",
+                    model_id="gemini-3.8-flash",
+                    tracker=tracker,
+                    max_retries=1,
+                    sleep_fn=lambda _: None,
+                )
         self.assertEqual(len(calls_429), 2)
 
     def test_http_503_bounded_recovery_accounting_and_session_preservation(self):
@@ -846,16 +1028,17 @@ class TestFreeTierPolicy(unittest.TestCase):
         )
         tracker_rec = AIUsageTracker(max_daily_requests=5)
         sleeps_rec = []
-        res_rec = call_with_bounded_retry(
-            lambda: c_rec.interactions.create(model="gemini-3.8-flash", input="hi"),
-            provider="gemini",
-            model_id="gemini-3.8-flash",
-            tracker=tracker_rec,
-            max_retries=1,
-            max_retry_delay_seconds=2.0,
-            sleep_fn=sleeps_rec.append,
-            jitter_fn=lambda a, b: 0.1,
-        )
+        with scoped_usage_user("http-recovery-test-user"):
+            res_rec = call_with_bounded_retry(
+                lambda: c_rec.interactions.create(model="gemini-3.8-flash", input="hi"),
+                provider="gemini",
+                model_id="gemini-3.8-flash",
+                tracker=tracker_rec,
+                max_retries=1,
+                max_retry_delay_seconds=2.0,
+                sleep_fn=sleeps_rec.append,
+                jitter_fn=lambda a, b: 0.1,
+            )
         self.assertEqual(res_rec.status, "completed")
         self.assertEqual(len(calls_recover), 2)
         self.assertEqual(tracker_rec.daily_count, 2)
@@ -928,15 +1111,16 @@ class TestFreeTierPolicy(unittest.TestCase):
             ),
         )
         tracker_q = AIUsageTracker(max_daily_requests=1)
-        with self.assertRaises(AIQuotaExceededError):
-            call_with_bounded_retry(
-                lambda: c_q.interactions.create(model="gemini-3.8-flash", input="hi"),
-                provider="gemini",
-                model_id="gemini-3.8-flash",
-                tracker=tracker_q,
-                max_retries=1,
-                sleep_fn=lambda _: None,
-            )
+        with scoped_usage_user("http-retry-quota-test-user"):
+            with self.assertRaises(AIQuotaExceededError):
+                call_with_bounded_retry(
+                    lambda: c_q.interactions.create(model="gemini-3.8-flash", input="hi"),
+                    provider="gemini",
+                    model_id="gemini-3.8-flash",
+                    tracker=tracker_q,
+                    max_retries=1,
+                    sleep_fn=lambda _: None,
+                )
         self.assertEqual(len(calls_quota), 1)
         self.assertEqual(len(tracker_q.get_records()), 1)  # prevented retry not counted
 

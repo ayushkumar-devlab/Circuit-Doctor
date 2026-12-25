@@ -150,6 +150,18 @@ export function App() {
     setView('confirm')
   }
 
+  const handleDemoSessionCreated = (demoSession: SessionDetailResponse) => {
+    if (circuitImageUrl) URL.revokeObjectURL(circuitImageUrl)
+    setCircuitImageUrl(null)
+    setPendingPerceptionSession(null)
+    setSession(demoSession)
+    setLastObsRes(null)
+    setHydrateError(null)
+    setActiveSessionId(demoSession.session_id)
+    recordSummary(demoSession)
+    setView('confirm')
+  }
+
   const handleOpenSession = async (sessionId: string) => {
     const loaded = await apiClient.getSession(sessionId)
     if (circuitImageUrl) URL.revokeObjectURL(circuitImageUrl)
@@ -219,6 +231,7 @@ export function App() {
           onPendingPerceptionCreated={handlePendingPerceptionCreated}
           onClearPendingPerception={handleClearPendingPerception}
           onSessionCreated={handleSessionCreated}
+          onDemoSessionCreated={handleDemoSessionCreated}
           onOpenSession={handleOpenSession}
         />
       ) : view === 'confirm' && !isConfirmed ? (

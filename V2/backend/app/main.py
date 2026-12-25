@@ -6,17 +6,34 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from app.core.config import SUPPORTED_AI_PROVIDERS, Settings, get_settings
+from app.core.config import (
+    SUPPORTED_AI_PROVIDERS,
+    Settings,
+    get_settings,
+    is_production_environment,
+)
 from app.models.api import ErrorResponse, HealthResponse
 from app.routes.sessions import router as sessions_router
-from app.services.ai_usage import create_usage_tracker
+from app.services.ai_usage import (
+    FirestoreDailyUsageTracker,
+    create_usage_tracker,
+)
 from app.services.diagnostic_service import DiagnosticService
 from app.services.gemini_service import GeminiService
 from app.services.groq_service import GroqService
+from app.services.guest_auth import GuestAuthenticator
 from app.services.iap_auth import IAPAuthenticator
-from app.services.rate_limit import RateLimiter, create_rate_limiter
+from app.services.rate_limit import (
+    FirestoreRateLimiter,
+    RateLimiter,
+    create_rate_limiter,
+)
 from app.services.session_service import SessionService
-from app.services.session_store import SessionStore, create_session_store
+from app.services.session_store import (
+    FirestoreSessionStore,
+    SessionStore,
+    create_session_store,
+)
 
 
 def create_app(
@@ -26,11 +43,13 @@ def create_app(
     gemini_service: Optional[Any] = None,
     diagnostic_service: Optional[DiagnosticService] = None,
     iap_authenticator: Optional[IAPAuthenticator] = None,
+    guest_authenticator: Optional[GuestAuthenticator] = None,
     rate_limiter: Optional[RateLimiter] = None,
     usage_tracker: Optional[Any] = None,
 ) -> FastAPI:
     """Create and configure the Circuit Doc FastAPI application."""
     cfg = settings or get_settings()
+    production = is_production_environment(cfg.app_environment)
     if cfg.ai_provider not in SUPPORTED_AI_PROVIDERS:
         raise ValueError(
             f"Unsupported AI_PROVIDER '{cfg.ai_provider}'. "
@@ -45,8 +64,24 @@ def create_app(
             raise ValueError(
                 "IAP_AUTH_REQUIRED=true requires RATE_LIMIT_ENABLED=true."
             )
+    if production and cfg.session_store != "firestore":
+        raise ValueError("Production requires SESSION_STORE='firestore'.")
+    if production and not cfg.rate_limit_enabled:
+        raise ValueError("Production requires RATE_LIMIT_ENABLED=true.")
+    elif cfg.session_store == "firestore" and not cfg.rate_limit_enabled:
+        raise ValueError(
+            "SESSION_STORE='firestore' in public mode requires RATE_LIMIT_ENABLED=true."
+        )
+    resolved_guest_auth = guest_authenticator or GuestAuthenticator(cfg)
     resolved_store = store or create_session_store(cfg)
     resolved_usage_tracker = usage_tracker or create_usage_tracker(cfg, store=resolved_store)
+    resolved_rate_limiter = rate_limiter or create_rate_limiter(cfg, store=resolved_store)
+    if production and not isinstance(resolved_store, FirestoreSessionStore):
+        raise ValueError("Production requires a Firestore-backed session store.")
+    if production and not isinstance(resolved_usage_tracker, FirestoreDailyUsageTracker):
+        raise ValueError("Production requires a Firestore-backed daily AI quota store.")
+    if production and not isinstance(resolved_rate_limiter, FirestoreRateLimiter):
+        raise ValueError("Production requires a Firestore-backed rate-limit store.")
     if gemini_service is not None:
         resolved_perception = gemini_service
     elif cfg.ai_provider == "groq":
@@ -69,7 +104,8 @@ def create_app(
     app.state.session_store = resolved_store
     app.state.usage_tracker = resolved_usage_tracker
     app.state.iap_authenticator = iap_authenticator or IAPAuthenticator(cfg)
-    app.state.rate_limiter = rate_limiter or create_rate_limiter(cfg, store=resolved_store)
+    app.state.guest_authenticator = resolved_guest_auth
+    app.state.rate_limiter = resolved_rate_limiter
     app.state.session_service = SessionService(
         settings=cfg,
         store=resolved_store,
@@ -78,10 +114,11 @@ def create_app(
         usage_tracker=resolved_usage_tracker,
     )
 
+    allowed_origins = [o for o in cfg.cors_origins if o and o != "*"]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=list(cfg.cors_origins),
-        allow_credentials=False,
+        allow_origins=allowed_origins,
+        allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type"],
     )
@@ -89,6 +126,18 @@ def create_app(
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
         response = await call_next(request)
+        pending_cookie = getattr(request.state, "pending_guest_cookie", None)
+        if pending_cookie:
+            ga = request.app.state.guest_authenticator
+            response.set_cookie(
+                key=ga.cookie_name,
+                value=pending_cookie,
+                max_age=ga.ttl_seconds,
+                httponly=True,
+                secure=ga.cookie_secure,
+                samesite="lax",
+                path="/",
+            )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"

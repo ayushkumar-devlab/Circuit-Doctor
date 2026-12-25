@@ -412,9 +412,13 @@ def generate_deterministic_followup_diagnosis(
 
 def compute_software_analysis(
     confirmed_circuit: Optional[CircuitModel],
+    *,
+    allow_unconfirmed: bool = False,
 ) -> Optional[SoftwareAnalysisResult]:
     """Compute theoretical NE555 astable timing from confirmed component values without physical measurements."""
-    if confirmed_circuit is None or not confirmed_circuit.confirmed_by_student:
+    if confirmed_circuit is None or (
+        not allow_unconfirmed and not confirmed_circuit.confirmed_by_student
+    ):
         return None
 
     if not _is_supported_ne555_astable(confirmed_circuit):

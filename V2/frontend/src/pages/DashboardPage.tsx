@@ -9,6 +9,7 @@ import {
   AlertCircle,
   ArrowRight,
   FolderOpen,
+  Play,
   RefreshCw,
   Trash2,
   Upload,
@@ -37,6 +38,7 @@ interface DashboardPageProps {
     imageFile: File | null,
     options?: { manualMode?: boolean }
   ) => void
+  onDemoSessionCreated: (session: SessionDetailResponse) => void
   onOpenSession: (sessionId: string) => Promise<void>
 }
 
@@ -46,10 +48,12 @@ export function DashboardPage({
   onPendingPerceptionCreated,
   onClearPendingPerception,
   onSessionCreated,
+  onDemoSessionCreated,
   onOpenSession,
 }: DashboardPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const submitLockRef = useRef(false)
+  const demoLockRef = useRef(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
@@ -65,6 +69,8 @@ export function DashboardPage({
   const [resumingId, setResumingId] = useState<string | null>(null)
   const [resumeError, setResumeError] = useState<string | null>(null)
   const [manualModeOpen, setManualModeOpen] = useState(false)
+  const [demoSubmitting, setDemoSubmitting] = useState(false)
+  const [demoError, setDemoError] = useState<string | null>(null)
 
   const isRecoveringPerception = Boolean(pendingPerceptionSession)
 
@@ -213,6 +219,22 @@ export function DashboardPage({
     }
   }
 
+  const handleStartDemo = async () => {
+    if (demoLockRef.current || demoSubmitting) return
+    demoLockRef.current = true
+    setDemoSubmitting(true)
+    setDemoError(null)
+    try {
+      const session = await apiClient.createDemoSession()
+      onDemoSessionCreated(session)
+    } catch (err) {
+      setDemoError(formatApiErrorMessage(err, 'Could not load the NE555 demo.'))
+    } finally {
+      demoLockRef.current = false
+      setDemoSubmitting(false)
+    }
+  }
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-6">
       <ChamferPanel
@@ -224,6 +246,34 @@ export function DashboardPage({
         accentBorder={isRecoveringPerception ? 'warning' : 'primary'}
       >
         <div className="space-y-5">
+          <div className="border border-primary/50 bg-primary/5 p-4 rounded-sm space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-primary">
+                  Try the prepared NE555 astable circuit
+                </h2>
+                <p className="mt-1 text-xs text-text-muted">
+                  Deterministic Demo Mode works without Gemini or Groq. Values
+                  and timing are calculated examples, not hardware measurements.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={demoSubmitting}
+                onClick={handleStartDemo}
+                className="inline-flex items-center gap-2 px-4 py-2 border border-primary text-primary hover:bg-primary/10 font-semibold text-sm rounded-sm disabled:opacity-50"
+              >
+                <Play className="w-4 h-4" aria-hidden="true" />
+                {demoSubmitting ? 'Loading NE555 Demo...' : 'Try NE555 Demo'}
+              </button>
+            </div>
+            {demoError && (
+              <p role="alert" className="text-xs font-mono text-danger">
+                {demoError}
+              </p>
+            )}
+          </div>
+
           {pendingPerceptionSession && (
             <div
               role="status"

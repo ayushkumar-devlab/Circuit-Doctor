@@ -11,7 +11,12 @@ from app.models.api import (
     SessionDetailResponse,
     SessionReportResponse,
 )
-from app.models.circuit import CircuitModel, ClaimTag
+from app.models.circuit import (
+    CircuitConnection,
+    CircuitModel,
+    ClaimTag,
+    ComponentSpec,
+)
 from app.models.hypothesis import HypothesisStatus
 from app.models.observation import MeasurementInput, VerdictType
 from app.models.session import (
@@ -129,11 +134,90 @@ class SessionService:
     def _authorize_session(
         self, session: DiagnosticSession, actor_id: Optional[str]
     ) -> None:
-        if not getattr(self._settings, "iap_auth_required", False):
-            return
-        if not actor_id or not session.owner_id or session.owner_id != actor_id:
-            # Return 404 without leaking session existence or cross-user ownership
+        clean_actor = (actor_id or "").strip()
+        clean_owner = (session.owner_id or "").strip()
+        if not clean_actor or not clean_owner or clean_owner != clean_actor:
+            # Return 404 without leaking session existence or cross-owner ownership.
             raise SessionNotFoundError("Session not found.")
+
+    def create_demo_session(
+        self,
+        *,
+        owner_id: Optional[str] = None,
+    ) -> SessionDetailResponse:
+        """Create a deterministic NE555 astable demo session without calling AI or consuming quota."""
+        clean_owner = (owner_id or "").strip()
+        if not clean_owner:
+            raise SessionNotFoundError("Session not found.")
+        demo_circuit = CircuitModel(
+            topology="NE555 astable",
+            variant="NE555",
+            vcc_volts=5.0,
+            vcc_tolerance_pct=5.0,
+            components=[
+                ComponentSpec(name="U1", kind="IC", confidence=1.0, tag=ClaimTag.STUDENT_ENTERED),
+                ComponentSpec(
+                    name="RA", kind="resistor", value=10.0, unit="kOhm",
+                    tolerance_pct=5.0, confidence=1.0, tag=ClaimTag.STUDENT_ENTERED,
+                ),
+                ComponentSpec(
+                    name="RB", kind="resistor", value=47.0, unit="kOhm",
+                    tolerance_pct=5.0, confidence=1.0, tag=ClaimTag.STUDENT_ENTERED,
+                ),
+                ComponentSpec(
+                    name="C1", kind="capacitor", value=10.0, unit="uF",
+                    tolerance_pct=10.0, confidence=1.0, tag=ClaimTag.STUDENT_ENTERED,
+                ),
+                ComponentSpec(
+                    name="C2", kind="capacitor", value=10.0, unit="nF",
+                    tolerance_pct=10.0, confidence=1.0, tag=ClaimTag.STUDENT_ENTERED,
+                ),
+            ],
+            connections=[
+                CircuitConnection(from_node="U1.pin_8", to_node="VCC", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="U1.pin_4", to_node="VCC", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="U1.pin_1", to_node="GND", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="RA.terminal_1", to_node="VCC", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="RA.terminal_2", to_node="U1.pin_7", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="U1.pin_2", to_node="U1.pin_6", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="RB.terminal_1", to_node="U1.pin_7", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="RB.terminal_2", to_node="U1.pin_6", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="C1.pos", to_node="U1.pin_6", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="C1.neg", to_node="GND", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="U1.pin_5", to_node="C2.terminal_1", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="C2.terminal_2", to_node="GND", tag=ClaimTag.STUDENT_ENTERED),
+            ],
+            missing_info=[],
+            confirmed_by_student=False,
+        )
+        session = DiagnosticSession(
+            session_id=generate_session_id(),
+            owner_id=clean_owner,
+            problem_description=(
+                "Prepared NE555 Astable Timer Demo (5 V, RA=10 kOhm, RB=47 kOhm, C1=10 uF, C2=10 nF)"
+            ),
+            status=SessionStatus.INVESTIGATING,
+            step=WorkflowStep.OBSERVE,
+            detected_circuit=demo_circuit,
+            confirmed_circuit=None,
+            perception_state="demo",
+            initial_diagnosis_state="pending",
+            diagnostic_mode="manual_only",
+            circuit_source="demo_example",
+            ai_request_count=0,
+            diagnostic_log=[
+                DiagnosticLogEntry(
+                    step=WorkflowStep.OBSERVE,
+                    message=(
+                        "Loaded prepared NE555 astable example in Demo Mode "
+                        "(no live AI calls, zero AI quota consumed)."
+                    ),
+                    tag=ClaimTag.STUDENT_ENTERED,
+                )
+            ],
+        )
+        stored = self._store.create(session)
+        return self.get_session(stored.session_id, owner_id=clean_owner)
 
     def create_session(
         self,
@@ -144,6 +228,9 @@ class SessionService:
         owner_id: Optional[str] = None,
     ) -> CreateSessionResponse:
         clean_problem = (problem or "").strip()
+        clean_owner = (owner_id or "").strip()
+        if not clean_owner:
+            raise BadRequestError("A verified owner identity is required.")
         if not clean_problem:
             raise BadRequestError("Problem description is required.")
         if len(clean_problem) > self._settings.max_problem_length:
@@ -184,7 +271,7 @@ class SessionService:
         specs_serialized = json.dumps(parsed_specs) if parsed_specs is not None else None
         session = DiagnosticSession(
             session_id=generate_session_id(),
-            owner_id=owner_id,
+            owner_id=clean_owner,
             problem_description=clean_problem,
             status=SessionStatus.INVESTIGATING,
             step=WorkflowStep.OBSERVE,
@@ -618,7 +705,12 @@ class SessionService:
             missing_information=active_circuit.missing_info,
             diagnostic_mode=session.diagnostic_mode,
             circuit_source=session.circuit_source,
-            software_analysis=compute_software_analysis(session.confirmed_circuit),
+            software_analysis=compute_software_analysis(
+                active_circuit
+                if session.circuit_source == "demo_example"
+                else session.confirmed_circuit,
+                allow_unconfirmed=(session.circuit_source == "demo_example"),
+            ),
             created_at=session.created_at,
             updated_at=session.updated_at,
         )
@@ -675,5 +767,10 @@ class SessionService:
             resolved_by_verdict_id=session.resolved_by_verdict_id,
             diagnostic_mode=session.diagnostic_mode,
             circuit_source=session.circuit_source,
-            software_analysis=compute_software_analysis(session.confirmed_circuit),
+            software_analysis=compute_software_analysis(
+                active_circuit
+                if session.circuit_source == "demo_example"
+                else session.confirmed_circuit,
+                allow_unconfirmed=(session.circuit_source == "demo_example"),
+            ),
         )

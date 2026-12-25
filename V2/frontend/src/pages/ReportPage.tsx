@@ -113,9 +113,11 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
             <div>
               <span className="text-text-muted print-muted">Data Source: </span>
               <span className="font-mono">
-                {report.circuit_source === 'student_manual'
-                  ? 'Student-Entered (Manual)'
-                  : 'AI-Perceived + Confirmed'}
+                {report.circuit_source === 'demo_example'
+                  ? 'Prepared NE555 Demo Example'
+                  : report.circuit_source === 'student_manual'
+                    ? 'Student-Entered (Manual)'
+                    : 'AI-Perceived + Confirmed'}
               </span>
             </div>
             <div>
@@ -132,6 +134,14 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
               AI perception/reasoning was bypassed. Expected values are derived
               only from verified reference packs (NE555 astable) or marked{' '}
               <span className="font-mono">Unknown</span> for unsupported circuits.
+            </div>
+          )}
+
+          {report.circuit_source === 'demo_example' && (
+            <div className="border border-info/50 bg-info/10 p-3 rounded-sm text-xs text-text">
+              <strong className="text-info">Prepared demo report:</strong>{' '}
+              Circuit values and theoretical timing are calculated example data,
+              not measurements from physical hardware.
             </div>
           )}
 

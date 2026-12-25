@@ -236,6 +236,7 @@ class TestSessionStore(unittest.TestCase):
                 session_store="sqlite",
                 sqlite_db_path=db_path,
                 rate_limit_enabled=False,
+                guest_cookie_secret="test-only-guest-cookie-secret-for-restart-test",
             )
 
             # 1. First backend instance: create session (503) -> manual circuit -> confirm -> submit T1
@@ -289,6 +290,11 @@ class TestSessionStore(unittest.TestCase):
             # 2. Simulate full backend restart with a brand-new create_app() instance
             app2 = create_app(settings=cfg, gemini_service=_Failing503Gemini())
             client2 = TestClient(app2)
+            guest_cookie_name = cfg.guest_cookie_name
+            guest_cookie = client1.cookies.get(guest_cookie_name)
+            self.assertIsNotNone(guest_cookie)
+            client2.cookies.set(guest_cookie_name, guest_cookie)
+
             r_get = client2.get(f"/api/sessions/{sid}")
             self.assertEqual(r_get.status_code, 200)
             body = r_get.json()

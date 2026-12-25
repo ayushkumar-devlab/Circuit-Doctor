@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from datetime import datetime, timezone
+from http.cookies import SimpleCookie
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -21,6 +22,7 @@ from app.models.perception import CircuitPerceptionResponse, TopologyAssessment
 from app.models.session import DiagnosticSession, TestStep
 from app.services.ai_usage import AIQuotaExceededError, AIUsageTracker, FirestoreDailyUsageTracker
 from app.services.gemini_service import CircuitPerceptionResult
+from app.services.guest_auth import GuestAuthConfigurationError, GuestAuthenticator
 from app.services.iap_auth import (
     DEFAULT_IAP_CERTS_URL,
     IAP_ISSUER,
@@ -33,10 +35,15 @@ from app.services.image_service import ImageValidationError, preprocess_circuit_
 from app.services.rate_limit import (
     FirestoreRateLimiter,
     InMemoryRateLimiter,
+    RateLimitIdentityError,
     RateLimitExceededError,
     RateLimitStoreUnavailableError,
 )
-from app.services.session_store import InMemorySessionStore
+from app.services.session_store import (
+    FirestoreSessionStore,
+    InMemorySessionStore,
+    SessionNotFoundError,
+)
 
 
 def _b64url(data: bytes) -> str:
@@ -202,6 +209,8 @@ class TestPrivateBetaSecurity(unittest.TestCase):
             session_store="firestore",
             iap_auth_required=True,
             iap_jwt_audience=self.AUD,
+            guest_cookie_secret="test-guest-cookie-secret-for-private-beta-tests",
+            guest_cookie_secure=True,
             max_daily_ai_requests=30,
             max_user_daily_ai_requests=10,
             rate_limit_enabled=True,
@@ -328,8 +337,11 @@ class TestPrivateBetaSecurity(unittest.TestCase):
         r_create = client.post(
             "/api/sessions",
             files={"image": ("c.png", _png_bytes(), "image/png")},
-            data={"problem": "LED off"},
-            headers={"X-Goog-IAP-JWT-Assertion": tok_a},
+            data={"problem": "LED off", "owner_id": "client-supplied-owner"},
+            headers={
+                "X-Goog-IAP-JWT-Assertion": tok_a,
+                "X-Guest-ID": "client-supplied-owner",
+            },
         )
         self.assertEqual(r_create.status_code, 201)
         sid = r_create.json()["session_id"]
@@ -412,7 +424,7 @@ class TestPrivateBetaSecurity(unittest.TestCase):
                 now_fn=lambda: fixed_now,
             )
 
-            # 15 concurrent attempts from user-A: exactly 10 succeed, 5 fail with AIQuotaExceededError
+            # 15 guest-identity attempts: exactly 10 succeed under the per-identity limit.
             def _reserve(uid: str) -> bool:
                 try:
                     tracker.reserve_daily_slot(user_id=uid)
@@ -421,12 +433,12 @@ class TestPrivateBetaSecurity(unittest.TestCase):
                     return False
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-                results_a = list(pool.map(_reserve, ["user-A"] * 15))
+                results_a = list(pool.map(_reserve, ["guest-user-A"] * 15))
             self.assertEqual(sum(results_a), 10)
 
-            # Global count is 10/15, so user-B can reserve up to 5 more before hitting global 15 cap
+            # An IAP subject has its own identity quota but shares the same global cap.
             with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-                results_b = list(pool.map(_reserve, ["user-B"] * 8))
+                results_b = list(pool.map(_reserve, ["iap-subject-user-B"] * 8))
             self.assertEqual(sum(results_b), 5)
         finally:
             firestore.transactional = orig_tx
@@ -606,6 +618,404 @@ class TestPrivateBetaSecurity(unittest.TestCase):
                 gemini_service=_StubPerc(),
                 diagnostic_service=_StubDiag(),
             )
+
+        public_production = Settings(
+            session_store="firestore",
+            app_environment="production",
+            guest_cookie_secret="production-test-secret-with-at-least-32-bytes",
+            guest_cookie_secure=True,
+            rate_limit_enabled=True,
+        )
+        fake_firestore = _FakeFirestoreClient()
+        firestore_store = FirestoreSessionStore(
+            collection_name="test_sessions",
+            client=fake_firestore,
+        )
+        firestore_usage = FirestoreDailyUsageTracker(client=fake_firestore)
+        firestore_limiter = FirestoreRateLimiter(client=fake_firestore)
+
+        with self.assertRaisesRegex(ValueError, "Firestore-backed daily AI quota"):
+            create_app(
+                settings=public_production,
+                store=firestore_store,
+                usage_tracker=AIUsageTracker(),
+                rate_limiter=firestore_limiter,
+                gemini_service=_StubPerc(),
+                diagnostic_service=_StubDiag(),
+            )
+
+        with self.assertRaisesRegex(ValueError, "Firestore-backed rate-limit"):
+            create_app(
+                settings=public_production,
+                store=firestore_store,
+                usage_tracker=firestore_usage,
+                rate_limiter=InMemoryRateLimiter(),
+                gemini_service=_StubPerc(),
+                diagnostic_service=_StubDiag(),
+            )
+
+        with self.assertRaisesRegex(ValueError, "Production requires SESSION_STORE"):
+            create_app(
+                settings=Settings(
+                    app_environment="production",
+                    session_store="sqlite",
+                    guest_cookie_secret="production-test-secret-with-at-least-32-bytes",
+                    guest_cookie_secure=True,
+                ),
+                store=InMemorySessionStore(),
+                gemini_service=_StubPerc(),
+                diagnostic_service=_StubDiag(),
+            )
+
+        with self.assertRaisesRegex(ValueError, "Production requires SESSION_STORE"):
+            create_app(
+                settings=Settings(
+                    app_environment="prod",
+                    session_store="sqlite",
+                    guest_cookie_secret="production-test-secret-with-at-least-32-bytes",
+                    guest_cookie_secure=True,
+                ),
+                store=InMemorySessionStore(),
+                gemini_service=_StubPerc(),
+                diagnostic_service=_StubDiag(),
+            )
+
+
+class TestGuestAuth(unittest.TestCase):
+    GUEST_SECRET = "test-guest-cookie-secret-for-security-tests"
+
+    def _settings(self, **overrides) -> Settings:
+        values = {
+            "gemini_api_key": "test-key",
+            "session_store": "memory",
+            "guest_cookie_secret": self.GUEST_SECRET,
+            "guest_cookie_name": "circuit_doc_guest_test",
+            "guest_cookie_ttl_seconds": 120,
+            "guest_cookie_secure": False,
+            "rate_limit_enabled": False,
+            "max_image_bytes": 1024 * 1024,
+        }
+        values.update(overrides)
+        return Settings(**values)
+
+    def _guest_app(self, cfg: Settings, *, store=None, auth=None):
+        return create_app(
+            settings=cfg,
+            store=store or InMemorySessionStore(),
+            gemini_service=_StubPerc(),
+            diagnostic_service=_StubDiag(),
+            guest_authenticator=auth,
+            rate_limiter=InMemoryRateLimiter(
+                enabled=cfg.rate_limit_enabled,
+                window_seconds=cfg.rate_limit_window_seconds,
+                max_requests=cfg.rate_limit_max_requests,
+            ),
+            usage_tracker=AIUsageTracker(),
+        )
+
+    def test_guest_rate_limit_buckets_are_per_verified_guest(self):
+        cfg = self._settings(
+            rate_limit_enabled=True,
+            rate_limit_max_requests=1,
+        )
+        app = self._guest_app(cfg)
+        guest_a = TestClient(app)
+        guest_b = TestClient(app)
+
+        def create(client, headers=None):
+            return client.post(
+                "/api/sessions",
+                files={"image": ("c.png", _png_bytes(), "image/png")},
+                data={"problem": "Guest rate bucket test"},
+                headers=headers or {},
+            )
+
+        self.assertEqual(create(guest_a).status_code, 201)
+        self.assertEqual(create(guest_a).status_code, 429)
+        self.assertEqual(
+            create(
+                guest_b,
+                headers={"X-Guest-ID": "spoof-guest-A", "X-Owner-ID": "spoof-guest-A"},
+            ).status_code,
+            201,
+        )
+
+        with self.assertRaises(RateLimitIdentityError):
+            app.state.rate_limiter.check_and_consume(
+                user_id=None,
+                action="create_session",
+            )
+
+    def test_guest_ids_signatures_and_expiration(self):
+        cfg = self._settings(guest_cookie_ttl_seconds=60)
+        clock = [1_000.0]
+        auth = GuestAuthenticator(cfg, clock_fn=lambda: clock[0])
+
+        guest_id, token = auth.create_token()
+        second_guest_id, _ = auth.create_token()
+        self.assertTrue(guest_id.startswith("guest_"))
+        self.assertNotEqual(guest_id, second_guest_id)
+        self.assertEqual(auth.verify_token(token), guest_id)
+
+        guest_part, expiry_part, signature = token.split(".")
+        altered_signature = ("A" if signature[0] != "A" else "B") + signature[1:]
+        tampered = f"{guest_part}.{expiry_part}.{altered_signature}"
+        self.assertIsNone(auth.verify_token(tampered))
+        replacement_id, replacement_token = auth.resolve_or_issue_guest(
+            {cfg.guest_cookie_name: tampered}
+        )
+        self.assertNotEqual(replacement_id, guest_id)
+        self.assertEqual(auth.verify_token(replacement_token), replacement_id)
+
+        clock[0] += cfg.guest_cookie_ttl_seconds
+        self.assertIsNone(auth.verify_token(token))
+        expired_id, expired_replacement = auth.resolve_or_issue_guest(
+            {cfg.guest_cookie_name: token}
+        )
+        self.assertNotEqual(expired_id, guest_id)
+        self.assertEqual(auth.verify_token(expired_replacement), expired_id)
+
+    def test_guest_cookie_is_issued_persisted_and_has_required_attributes(self):
+        cfg = self._settings()
+        app = self._guest_app(cfg)
+        client = TestClient(app)
+
+        first = client.get("/api/sessions/sess_missing_guest_cookie_1")
+        self.assertEqual(first.status_code, 404)
+        cookie_value = client.cookies.get(cfg.guest_cookie_name)
+        self.assertIsNotNone(cookie_value)
+        authenticator = app.state.guest_authenticator
+        guest_id = authenticator.verify_token(cookie_value)
+        self.assertTrue(guest_id.startswith("guest_"))
+
+        parsed = SimpleCookie()
+        parsed.load(first.headers["set-cookie"])
+        morsel = parsed[cfg.guest_cookie_name]
+        self.assertTrue(morsel["httponly"])
+        self.assertEqual(morsel["samesite"].lower(), "lax")
+        self.assertEqual(morsel["path"], "/")
+        self.assertEqual(morsel["max-age"], str(cfg.guest_cookie_ttl_seconds))
+        self.assertFalse(morsel["secure"])
+
+        second = client.get("/api/sessions/sess_missing_guest_cookie_2")
+        self.assertEqual(second.status_code, 404)
+        self.assertNotIn("set-cookie", second.headers)
+        self.assertEqual(client.cookies.get(cfg.guest_cookie_name), cookie_value)
+        self.assertEqual(
+            authenticator.verify_token(client.cookies.get(cfg.guest_cookie_name)),
+            guest_id,
+        )
+
+        secure_cfg = self._settings(guest_cookie_secure=True)
+        secure_response = TestClient(self._guest_app(secure_cfg)).get(
+            "/api/sessions/sess_missing_secure_cookie"
+        )
+        self.assertIn("; Secure", secure_response.headers["set-cookie"])
+
+    def test_firestore_guest_auth_requires_secure_cookie_and_stable_secret(self):
+        with self.assertRaisesRegex(GuestAuthConfigurationError, "GUEST_COOKIE_SECURE"):
+            GuestAuthenticator(
+                self._settings(
+                    app_environment="prod",
+                    session_store="sqlite",
+                    guest_cookie_secure=False,
+                )
+            )
+
+        with self.assertRaisesRegex(GuestAuthConfigurationError, "GUEST_COOKIE_SECURE"):
+            GuestAuthenticator(
+                self._settings(session_store="firestore", guest_cookie_secure=False)
+            )
+
+        with self.assertRaisesRegex(GuestAuthConfigurationError, "GUEST_COOKIE_SECRET"):
+            GuestAuthenticator(
+                self._settings(
+                    session_store="firestore",
+                    guest_cookie_secret=None,
+                    guest_cookie_secure=True,
+                )
+            )
+
+        with self.assertRaisesRegex(GuestAuthConfigurationError, "32 bytes"):
+            GuestAuthenticator(
+                self._settings(
+                    session_store="firestore",
+                    guest_cookie_secret="too-short",
+                    guest_cookie_secure=True,
+                )
+            )
+
+        private_production = GuestAuthenticator(
+            self._settings(
+                session_store="firestore",
+                iap_auth_required=True,
+                guest_cookie_secure=True,
+            )
+        )
+        guest_id, token = private_production.create_token()
+        self.assertEqual(
+            GuestAuthenticator(
+                self._settings(
+                    session_store="firestore",
+                    iap_auth_required=True,
+                    guest_cookie_secure=True,
+                )
+            ).verify_token(token),
+            guest_id,
+        )
+
+        local_auth = GuestAuthenticator(self._settings(guest_cookie_secret=None))
+        local_guest_id, local_token = local_auth.create_token()
+        self.assertEqual(local_auth.verify_token(local_token), local_guest_id)
+
+    def test_guest_ownership_covers_all_session_operations_and_ignores_client_owner(self):
+        cfg = self._settings()
+        store = InMemorySessionStore()
+        app = self._guest_app(cfg, store=store)
+        owner_client = TestClient(app)
+        created = owner_client.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={
+                "problem": "Guest-owned session",
+                "owner_id": "client-supplied-owner",
+            },
+        )
+        self.assertEqual(created.status_code, 201)
+        session_id = created.json()["session_id"]
+        owner_cookie = owner_client.cookies.get(cfg.guest_cookie_name)
+        owner_id = app.state.guest_authenticator.verify_token(owner_cookie)
+        self.assertTrue(owner_id)
+        self.assertEqual(store.get(session_id).owner_id, owner_id)
+        self.assertNotEqual(store.get(session_id).owner_id, "client-supplied-owner")
+
+        demo = owner_client.post("/api/sessions/demo", json={"owner_id": "spoofed-demo-owner"})
+        self.assertEqual(demo.status_code, 201)
+        self.assertEqual(store.get(demo.json()["session_id"]).owner_id, owner_id)
+
+        with self.assertRaises(SessionNotFoundError):
+            app.state.session_service.get_session(session_id)
+
+        unowned = DiagnosticSession(
+            session_id="sess_guest_unowned_test",
+            owner_id=None,
+            problem_description="Legacy unowned guest session",
+            detected_circuit=created.json()["circuit_model"],
+        )
+        store.create(unowned)
+        with self.assertRaises(SessionNotFoundError):
+            app.state.session_service.get_session(unowned.session_id)
+        self.assertEqual(
+            owner_client.get(f"/api/sessions/{unowned.session_id}").status_code,
+            404,
+        )
+
+        second_client = TestClient(app)
+        spoofed_headers = {
+            "X-Guest-ID": owner_id,
+            "X-Owner-ID": owner_id,
+        }
+        self.assertEqual(
+            second_client.get(
+                f"/api/sessions/{session_id}",
+                headers=spoofed_headers,
+            ).status_code,
+            404,
+        )
+        second_guest_id = app.state.guest_authenticator.verify_token(
+            second_client.cookies.get(cfg.guest_cookie_name)
+        )
+        self.assertNotEqual(second_guest_id, owner_id)
+        self.assertEqual(
+            second_client.get(
+                f"/api/sessions/{session_id}/report",
+                headers=spoofed_headers,
+            ).status_code,
+            404,
+        )
+
+        self.assertEqual(
+            second_client.post(
+                f"/api/sessions/{session_id}/retry-perception",
+                files={"image": ("c.png", _png_bytes(), "image/png")},
+                data={"owner_id": owner_id},
+                headers=spoofed_headers,
+            ).status_code,
+            404,
+        )
+        circuit = created.json()["circuit_model"]
+        self.assertEqual(
+            second_client.post(
+                f"/api/sessions/{session_id}/manual-circuit",
+                json={"circuit_model": circuit, "owner_id": owner_id},
+                headers=spoofed_headers,
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            second_client.post(
+                f"/api/sessions/{session_id}/confirm",
+                json={"circuit_model": circuit, "owner_id": owner_id},
+                headers=spoofed_headers,
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            second_client.post(
+                f"/api/sessions/{session_id}/observations",
+                json={
+                    "test_id": "T1",
+                    "measured_value": 9.0,
+                    "unit": "V",
+                    "owner_id": owner_id,
+                },
+                headers=spoofed_headers,
+            ).status_code,
+            404,
+        )
+
+    def test_expired_or_tampered_guest_cookie_cannot_read_existing_session(self):
+        cfg = self._settings(guest_cookie_ttl_seconds=60)
+        clock = [1_000.0]
+        auth = GuestAuthenticator(cfg, clock_fn=lambda: clock[0])
+        store = InMemorySessionStore()
+        app = self._guest_app(cfg, store=store, auth=auth)
+        owner_client = TestClient(app)
+        created = owner_client.post(
+            "/api/sessions",
+            files={"image": ("c.png", _png_bytes(), "image/png")},
+            data={"problem": "Guest cookie expiry check"},
+        )
+        self.assertEqual(created.status_code, 201)
+        session_id = created.json()["session_id"]
+        original_cookie = owner_client.cookies.get(cfg.guest_cookie_name)
+        owner_id = auth.verify_token(original_cookie)
+
+        clock[0] += cfg.guest_cookie_ttl_seconds
+        expired_access = owner_client.get(f"/api/sessions/{session_id}")
+        self.assertEqual(expired_access.status_code, 404)
+        replacement_cookie = owner_client.cookies.get(cfg.guest_cookie_name)
+        self.assertNotEqual(replacement_cookie, original_cookie)
+        self.assertNotEqual(auth.verify_token(replacement_cookie), owner_id)
+
+        guest_part, expiry_part, signature = original_cookie.split(".")
+        altered_signature = ("A" if signature[0] != "A" else "B") + signature[1:]
+        tampered_cookie = f"{guest_part}.{expiry_part}.{altered_signature}"
+        attacker = TestClient(app)
+        attacker.cookies.clear()
+        attacker.cookies.set(cfg.guest_cookie_name, tampered_cookie)
+        self.assertEqual(attacker.get(f"/api/sessions/{session_id}").status_code, 404)
+        self.assertEqual(
+            attacker.get(f"/api/sessions/{session_id}/report").status_code,
+            404,
+        )
+        replacement_cookie_values = [
+            cookie.value
+            for cookie in attacker.cookies.jar
+            if cookie.name == cfg.guest_cookie_name
+        ]
+        replacement_guest_id = auth.verify_token(replacement_cookie_values[-1])
+        self.assertNotEqual(replacement_guest_id, owner_id)
 
 
 if __name__ == "__main__":

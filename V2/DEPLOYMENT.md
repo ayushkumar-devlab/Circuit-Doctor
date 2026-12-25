@@ -43,7 +43,7 @@ Then open `http://127.0.0.1:8080/` and verify `http://127.0.0.1:8080/health`.
 | `MAX_AI_REQUESTS_PER_SESSION` | `5` | Max AI calls per diagnostic session (free-tier safety cap) |
 | `MAX_FOLLOWUP_AI_REQUESTS_PER_SESSION` | `3` | Max follow-up AI reasoning calls per session |
 | `MAX_DAILY_AI_REQUESTS` | `30` | Global daily application-level AI request budget |
-| `MAX_USER_DAILY_AI_REQUESTS` | `10` | Per-authenticated-user daily AI request budget (UTC day) |
+| `MAX_USER_DAILY_AI_REQUESTS` | `10` | Per-verified-identity daily AI request budget (UTC day; IAP subject or signed guest identity) |
 | `MAX_AI_RETRIES` | `1` | Bounded retry count on HTTP 429/503 (`Retry-After` capped) |
 | `GEMINI_TIMEOUT_SECONDS` | `30.0` | HTTP timeout for AI requests |
 | `SESSION_STORE` | `memory` | `memory` (local single-instance) or `firestore` (Cloud Run multi-instance) |
@@ -77,7 +77,7 @@ Then open `http://127.0.0.1:8080/` and verify `http://127.0.0.1:8080/health`.
 
 ### Daily AI Usage Quota (`ai_usage_daily`)
 
-- When `SESSION_STORE=firestore`, the application enforces `MAX_DAILY_AI_REQUESTS` (default `30`) using an atomic Firestore transaction on collection `ai_usage_daily` (configurable via `AI_USAGE_COLLECTION`), with one document per UTC day (`YYYY-MM-DD`) storing only `count`, `updated_at`, and `schema_version`.
+- When `SESSION_STORE=firestore`, the application enforces `MAX_DAILY_AI_REQUESTS` (default `30`) and `MAX_USER_DAILY_AI_REQUESTS` (default `10`) using one atomic Firestore transaction per provider attempt on collection `ai_usage_daily` (configurable via `AI_USAGE_COLLECTION`). The transaction reserves both the global UTC-day document and the hashed verified-identity document (IAP subject or signed guest ID); missing identity fails closed.
 - Every outbound AI provider attempt (including retries) reserves a slot in this transaction before the request is sent.
 - When `SESSION_STORE=memory` (local development), the daily counter is in-memory per process and resets on restart.
 - **Fail-closed behavior:** If `SESSION_STORE=firestore` and Firestore is unavailable or a transaction fails, Circuit Doc never falls back to an in-memory counter and blocks AI calls with HTTP `503`.
@@ -102,7 +102,7 @@ Then open `http://127.0.0.1:8080/` and verify `http://127.0.0.1:8080/health`.
 
 ### Firestore Collections, TTL & Permissions
 - `circuit_doc_sessions`: Session documents with `expires_at` (enable Firestore TTL policy on `expires_at`).
-- `ai_usage_daily`: Atomic global (`YYYY-MM-DD`, default `MAX_DAILY_AI_REQUESTS=30`) and per-user (`YYYY-MM-DD__user__<hash>`, default `MAX_USER_DAILY_AI_REQUESTS=10`) daily AI quota documents updated in a single Firestore transaction.
+- `ai_usage_daily`: Atomic global (`YYYY-MM-DD`, default `MAX_DAILY_AI_REQUESTS=30`) and per-verified-identity (`YYYY-MM-DD__user__<hash>`, default `MAX_USER_DAILY_AI_REQUESTS=10`) daily AI quota documents updated in a single Firestore transaction. Production startup requires Firestore-backed session, quota, and rate-limit stores; it cannot use memory/SQLite quotas.
 - `ai_rate_limits`: Fixed-window per-user rate-limit documents for expensive AI endpoints (`create_session`, `retry_perception`, `confirm_session`, `submit_observation`) with `expires_at` (enable Firestore TTL policy on `expires_at`).
 - **Cloud Run Service Account IAM**: Grant only `roles/datastore.user` (Firestore) and `roles/secretmanager.secretAccessor` (for `GEMINI_API_KEY` stored in Secret Manager). Configure `--max-instances`, `--concurrency`, and GCP billing alerts before inviting beta testers.
 
