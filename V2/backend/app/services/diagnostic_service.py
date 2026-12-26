@@ -143,7 +143,7 @@ def _compute_backend_test_expectation(
             )
             return f"{exp_v:.3g} V", exp_v, "V", None, None, supply_tol_pct, just
 
-    # 2. Frequency expectation if RA, RB, C are all present with units and justified tolerances in confirmed circuit
+    # 2. Frequency expectation if R1, R2, and C1 are present with units and tolerances
     if plan.quantity and plan.quantity.strip().lower() in ("frequency", "freq", "hz"):
         comp_map = {c.name.strip().upper(): c for c in circuit.components}
         ra = comp_map.get("RA") or comp_map.get("R1")

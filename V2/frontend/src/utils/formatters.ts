@@ -13,6 +13,42 @@ export function formatTolerancePct(
   return `±${rounded}%`
 }
 
+export function formatMeasurementUnit(unit: string | null | undefined): string {
+  if (!unit) return ''
+  const units: Record<string, string> = {
+    kOhm: 'kΩ',
+    MOhm: 'MΩ',
+    Ohm: 'Ω',
+    uF: 'µF',
+    nF: 'nF',
+    mA: 'mA',
+    V: 'V',
+    Hz: 'Hz',
+    ms: 'ms',
+  }
+  return units[unit] || unit
+}
+
+export function formatComponentName(name: string, kind?: string | null): string {
+  const upper = name.trim().toUpperCase()
+  if (upper === 'RA') return 'R1'
+  if (upper === 'RB') return 'R2'
+  if (upper === 'U1' || upper === 'NE555_TIMER_IC') return 'NE555'
+  if (upper.includes('555') && kind?.toLowerCase() === 'ic') return 'NE555'
+  return name
+}
+
+export function formatStudentText(text: string | null | undefined): string {
+  if (!text) return ''
+  return text
+    .replace(/\bNE555_TIMER_IC\b/g, 'NE555')
+    .replace(/\bU1\b/g, 'NE555')
+    .replace(/\bRA\b/g, 'R1')
+    .replace(/\bRB\b/g, 'R2')
+    .replace(/\bkOhm\b/g, 'kΩ')
+    .replace(/\buF\b/g, 'µF')
+}
+
 /**
  * Format measurement tolerance consistently across VerdictBanner and ReportPage.
  * Prefers tolerance percentage (rounded to max 2 decimals) when present,
@@ -44,7 +80,8 @@ export function formatMeasurementTolerance(params: {
 
   if (preferAbs && hasAbs) {
     const absStr = Number(toleranceAbs.toPrecision(3))
-    return `±${absStr}${unit && unit !== 'LOGIC' ? ` ${unit}` : ''}`
+    const displayUnit = formatMeasurementUnit(unit)
+    return `±${absStr}${displayUnit && displayUnit !== 'LOGIC' ? ` ${displayUnit}` : ''}`
   }
 
   if (hasPct) {
@@ -53,7 +90,8 @@ export function formatMeasurementTolerance(params: {
 
   if (hasAbs) {
     const absStr = Number(toleranceAbs.toPrecision(3))
-    return `±${absStr}${unit && unit !== 'LOGIC' ? ` ${unit}` : ''}`
+    const displayUnit = formatMeasurementUnit(unit)
+    return `±${absStr}${displayUnit && displayUnit !== 'LOGIC' ? ` ${displayUnit}` : ''}`
   }
 
   return emptyLabel

@@ -253,8 +253,8 @@ export function DashboardPage({
                   Try the prepared NE555 astable circuit
                 </h2>
                 <p className="mt-1 text-xs text-text-muted">
-                  Deterministic Demo Mode works without Gemini or Groq. Values
-                  and timing are calculated examples, not hardware measurements.
+                  This prepared example does not require an explanation service.
+                  Values and timing are calculated examples, not hardware measurements.
                 </p>
               </div>
               <button
@@ -264,7 +264,7 @@ export function DashboardPage({
                 className="inline-flex items-center gap-2 px-4 py-2 border border-primary text-primary hover:bg-primary/10 font-semibold text-sm rounded-sm disabled:opacity-50"
               >
                 <Play className="w-4 h-4" aria-hidden="true" />
-                {demoSubmitting ? 'Loading NE555 Demo...' : 'Try NE555 Demo'}
+                {demoSubmitting ? 'Loading NE555 example...' : 'Try NE555 Example'}
               </button>
             </div>
             {demoError && (
@@ -291,7 +291,7 @@ export function DashboardPage({
               <p className="text-text">
                 Your problem description and specifications are preserved under
                 this session ID. Re-upload or keep your circuit photograph and
-                retry, or enter your circuit components manually without AI.
+                retry, or enter your circuit components manually without image analysis.
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 {!manualModeOpen && (
@@ -488,7 +488,7 @@ export function DashboardPage({
               value={specsJson}
               disabled={submitting || isRecoveringPerception}
               onChange={(e) => setSpecsJson(e.target.value)}
-              placeholder='e.g. {"vcc_volts": 9.0, "RA": "1 kOhm", "RB": "10 kOhm", "C": "10 uF"}'
+              placeholder='e.g. {"vcc_volts": 9.0, "R1": "1 kΩ", "R2": "10 kΩ", "C1": "10 µF"}'
               className="w-full bg-surface-raised border border-border rounded-sm px-3 py-2 font-mono text-xs text-text disabled:opacity-70"
             />
           </div>

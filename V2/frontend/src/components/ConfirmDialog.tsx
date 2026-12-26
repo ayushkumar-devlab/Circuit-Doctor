@@ -63,7 +63,7 @@ export function ConfirmDialog({
               onClick={onConfirm}
               className="chamfer px-4 py-1.5 text-sm font-semibold bg-primary text-bg hover:opacity-90 disabled:opacity-50"
             >
-              {busy ? 'Processing...' : confirmLabel}
+              {busy ? 'Working...' : confirmLabel}
             </button>
           </div>
         </div>

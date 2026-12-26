@@ -1,7 +1,11 @@
 import { AlertTriangle } from 'lucide-react'
 import type { ComparisonVerdict, TestStep } from '../types/api'
 import { sanitizeErrorText } from '../utils/errors'
-import { formatMeasurementTolerance } from '../utils/formatters'
+import {
+  formatMeasurementTolerance,
+  formatMeasurementUnit,
+  formatStudentText,
+} from '../utils/formatters'
 import { VerdictBadge } from './Badges'
 
 interface VerdictBannerProps {
@@ -14,8 +18,9 @@ function formatQuantity(
   val: number | string | null | undefined,
   unit: string | null | undefined
 ): string {
-  if (val === null || val === undefined) return 'Unknown'
-  return unit && unit !== 'LOGIC' ? `${val} ${unit}` : String(val)
+  if (val === null || val === undefined) return 'Not available'
+  const displayUnit = formatMeasurementUnit(unit)
+  return displayUnit && displayUnit !== 'LOGIC' ? `${val} ${displayUnit}` : String(val)
 }
 
 export function VerdictBanner({
@@ -40,7 +45,7 @@ export function VerdictBanner({
           </span>
         </div>
         <span className="text-xs text-text-muted">
-          Deterministic Backend Analyser
+          Measurement comparison
         </span>
       </div>
 
@@ -72,20 +77,20 @@ export function VerdictBanner({
         </div>
       </div>
 
-      <p className="text-sm text-text">{verdict.reasoning}</p>
+      <p className="text-sm text-text">{formatStudentText(verdict.reasoning)}</p>
 
       {verdict.tolerance_justification && (
         <p className="text-xs text-text-muted">
           Tolerance justification:{' '}
           <span className="font-mono text-text">
-            {verdict.tolerance_justification}
+            {formatStudentText(verdict.tolerance_justification)}
           </span>
         </p>
       )}
 
       {nextTest && (
         <div className="text-xs font-mono text-info border-t border-border pt-2">
-          Next recommended test issued: {nextTest.test_id} — {nextTest.objective}
+          Next recommended test issued: {nextTest.test_id} — {formatStudentText(nextTest.objective)}
         </div>
       )}
 
@@ -101,12 +106,12 @@ export function VerdictBanner({
           />
           <div className="space-y-1">
             <div className="font-semibold">
-              Measurement &amp; Deterministic Verdict Saved — Follow-up AI Unavailable
+              Measurement Saved — Additional Explanation Unavailable
             </div>
             <p className="text-text">
               {sanitizeErrorText(
                 aiFollowupError,
-                'Follow-up AI reasoning could not be completed. Your measurement and deterministic verdict above are safely saved.'
+                'Additional explanation could not be generated. Your measurement and comparison above are safely saved.'
               )}
             </p>
           </div>

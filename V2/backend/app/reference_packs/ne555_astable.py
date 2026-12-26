@@ -60,7 +60,7 @@ NE555_PINS: dict[int, PinDefinition] = {
         pin_number=5,
         name="CONT",
         pin_type="Input / Output",
-        description="Control voltage (~2/3 VCC internal divider). Typically bypassed to GND with a 0.01 uF capacitor.",
+        description="Control voltage (~2/3 VCC internal divider). Typically bypassed to GND with C2, a 10 nF capacitor.",
     ),
     6: PinDefinition(
         pin_number=6,
@@ -72,7 +72,7 @@ NE555_PINS: dict[int, PinDefinition] = {
         pin_number=7,
         name="DISCH",
         pin_type="Output",
-        description="Open-collector discharge pin; discharges timing capacitor C through RB during t_L.",
+        description="Open-collector discharge pin; discharges timing capacitor C1 through R2 during the low interval.",
     ),
     8: PinDefinition(
         pin_number=8,
@@ -180,7 +180,7 @@ def calculate_ne555_astable(
         freq_min = 1.0 / t_max
         freq_max = 1.0 / t_min
         tol_justification = (
-            f"Worst-case component tolerances: RA ±{ra_t}%, RB ±{rb_t}%, C ±{c_t}%."
+            f"Worst-case component tolerances: R1 ±{ra_t}%, R2 ±{rb_t}%, C1 ±{c_t}%."
         )
 
     return AstableTimingResult(
@@ -272,7 +272,7 @@ def _identify_ne555_components(
     circuit: CircuitModel,
 ) -> tuple[str, Optional[str], Optional[str], Optional[str], Optional[str]]:
     """Return canonical component IDs (ic_id, ra_id, rb_id, c1_id, c2_id)."""
-    ic_id = "U1"
+    ic_id = "NE555"
     for comp in circuit.components:
         kind_l = comp.kind.strip().lower()
         name_u = comp.name.strip().upper()
@@ -281,8 +281,8 @@ def _identify_ne555_components(
             break
 
     by_upper = {c.name.strip().upper(): c.name.strip() for c in circuit.components}
-    ra_id = by_upper.get("RA") or by_upper.get("R1")
-    rb_id = by_upper.get("RB") or by_upper.get("R2")
+    ra_id = by_upper.get("R1") or by_upper.get("RA")
+    rb_id = by_upper.get("R2") or by_upper.get("RB")
     c1_id = by_upper.get("C1") or by_upper.get("C")
     c2_id = by_upper.get("C2")
     return ic_id, ra_id, rb_id, c1_id, c2_id
@@ -463,7 +463,7 @@ def validate_ne555_astable_connections(
         missing_conns.append("Missing connection: Pin 1 (GND) -> GND.")
 
     if ra_id is None:
-        missing_conns.append("Missing component/connection: RA between VCC and Pin 7 (DISCH).")
+        missing_conns.append("Missing component/connection: R1 between VCC and Pin 7 (DISCH).")
     else:
         ok_ra, _, _ = bridges(ra_id, "VCC", pin7)
         if not ok_ra:
@@ -474,7 +474,7 @@ def validate_ne555_astable_connections(
         missing_conns.append("Missing connection: Pin 2 (TRIG) tied to Pin 6 (THRES).")
 
     if rb_id is None:
-        missing_conns.append("Missing component/connection: RB between Pin 7 (DISCH) and Pin 2/Pin 6 node.")
+        missing_conns.append("Missing component/connection: R2 between Pin 7 (DISCH) and Pin 2/Pin 6 node.")
     else:
         ok_rb_6, _, _ = bridges(rb_id, pin7, pin6)
         ok_rb_2, _, _ = bridges(rb_id, pin7, pin2)

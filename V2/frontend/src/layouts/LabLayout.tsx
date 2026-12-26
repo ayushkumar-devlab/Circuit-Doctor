@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
-import { Activity, Cpu, FileText, Home, Microscope } from 'lucide-react'
-import type { HealthResponse } from '../types/api'
+import { Cpu, FileText, Home, Microscope } from 'lucide-react'
 
 export type AppView = 'dashboard' | 'confirm' | 'lab' | 'report'
 
@@ -8,8 +7,6 @@ interface LabLayoutProps {
   currentView: AppView
   hasSession: boolean
   isConfirmed: boolean
-  health: HealthResponse | null
-  healthError: string | null
   onNavigate: (view: AppView) => void
   children: ReactNode
 }
@@ -18,8 +15,6 @@ export function LabLayout({
   currentView,
   hasSession,
   isConfirmed,
-  health,
-  healthError,
   onNavigate,
   children,
 }: LabLayoutProps) {
@@ -105,23 +100,6 @@ export function LabLayout({
             )}
           </nav>
 
-          <div className="flex items-center gap-2 text-xs font-mono">
-            <Activity
-              className={`w-3.5 h-3.5 ${
-                health ? 'text-primary' : healthError ? 'text-danger' : 'text-warning'
-              }`}
-              aria-hidden="true"
-            />
-            {health ? (
-              <span className="text-primary">
-                API: ONLINE ({health.session_store})
-              </span>
-            ) : healthError ? (
-              <span className="text-danger">API: OFFLINE</span>
-            ) : (
-              <span className="text-warning">API: CHECKING</span>
-            )}
-          </div>
         </div>
       </header>
 

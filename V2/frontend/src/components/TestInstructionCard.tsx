@@ -1,5 +1,6 @@
 import { AlertOctagon, CheckSquare, Compass, Wrench } from 'lucide-react'
 import type { TestStep } from '../types/api'
+import { formatMeasurementUnit, formatStudentText } from '../utils/formatters'
 
 interface TestInstructionCardProps {
   test: TestStep
@@ -52,7 +53,7 @@ export function TestInstructionCard({
         <div className="text-xs uppercase tracking-wider text-text-muted">
           Objective
         </div>
-        <p className="text-sm font-medium text-text mt-0.5">{test.objective}</p>
+        <p className="text-sm font-medium text-text mt-0.5">{formatStudentText(test.objective)}</p>
       </div>
 
       {/* 2. Instrument & 3. Test point */}
@@ -63,7 +64,7 @@ export function TestInstructionCard({
             Instrument
           </div>
           <div className="font-mono text-sm text-text mt-0.5">
-            {test.instrument}
+            {formatStudentText(test.instrument)}
           </div>
         </div>
         <div className="border border-border bg-surface-raised/50 p-2.5 rounded-sm">
@@ -72,7 +73,7 @@ export function TestInstructionCard({
             Test point
           </div>
           <div className="font-mono text-sm text-text mt-0.5">
-            {test.test_point}
+            {formatStudentText(test.test_point)}
           </div>
         </div>
       </div>
@@ -87,7 +88,7 @@ export function TestInstructionCard({
           <span className="font-mono uppercase text-danger font-semibold mr-1.5">
             Safety:
           </span>
-          {test.safety}
+          {formatStudentText(test.safety)}
         </div>
       </div>
 
@@ -99,13 +100,13 @@ export function TestInstructionCard({
         <ol className="list-decimal list-inside space-y-1 text-sm text-text">
           {test.procedure.map((step, idx) => (
             <li key={idx} className="leading-relaxed">
-              {step}
+              {formatStudentText(step)}
             </li>
           ))}
         </ol>
       </div>
 
-      {/* 5. Expected result (mono, shows Unknown if no reference) */}
+      {/* 5. Calculated or reference result */}
       <div className="border-t border-border pt-2.5 flex flex-wrap items-center justify-between gap-2">
         <div>
           <span className="text-xs uppercase tracking-wider text-text-muted mr-2">
@@ -113,16 +114,19 @@ export function TestInstructionCard({
           </span>
           <span
             className={`font-mono text-sm tabular-nums ${
-              test.expected_result_text === 'Unknown'
+              test.expected_result_text === 'Unknown' ||
+              test.expected_result_text === 'Not available'
                 ? 'text-warning'
                 : 'text-primary'
             }`}
           >
-            {test.expected_result_text || 'Unknown'}
+            {formatStudentText(test.expected_result_text) || 'Not available'}
           </span>
-          {test.expected_unit && test.expected_result_text !== 'Unknown' && (
+          {test.expected_unit &&
+            test.expected_result_text !== 'Unknown' &&
+            test.expected_result_text !== 'Not available' && (
             <span className="font-mono text-xs text-text-muted ml-1">
-              ({test.expected_unit})
+              ({formatMeasurementUnit(test.expected_unit)})
             </span>
           )}
         </div>

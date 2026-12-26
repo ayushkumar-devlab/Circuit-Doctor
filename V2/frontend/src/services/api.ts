@@ -97,7 +97,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(
       0,
       'NETWORK_ERROR',
-      `Unable to reach Circuit Doc backend at ${API_BASE_URL}. Verify the server is running.`
+      'Unable to reach Circuit Doc. Check your connection and try again.'
     )
   }
   return parseResponse<T>(response)

@@ -156,13 +156,13 @@ class SessionService:
             vcc_volts=5.0,
             vcc_tolerance_pct=5.0,
             components=[
-                ComponentSpec(name="U1", kind="IC", confidence=1.0, tag=ClaimTag.STUDENT_ENTERED),
+                ComponentSpec(name="NE555", kind="timer IC", confidence=1.0, tag=ClaimTag.STUDENT_ENTERED),
                 ComponentSpec(
-                    name="RA", kind="resistor", value=10.0, unit="kOhm",
+                    name="R1", kind="resistor", value=10.0, unit="kOhm",
                     tolerance_pct=5.0, confidence=1.0, tag=ClaimTag.STUDENT_ENTERED,
                 ),
                 ComponentSpec(
-                    name="RB", kind="resistor", value=47.0, unit="kOhm",
+                    name="R2", kind="resistor", value=47.0, unit="kOhm",
                     tolerance_pct=5.0, confidence=1.0, tag=ClaimTag.STUDENT_ENTERED,
                 ),
                 ComponentSpec(
@@ -175,17 +175,17 @@ class SessionService:
                 ),
             ],
             connections=[
-                CircuitConnection(from_node="U1.pin_8", to_node="VCC", tag=ClaimTag.STUDENT_ENTERED),
-                CircuitConnection(from_node="U1.pin_4", to_node="VCC", tag=ClaimTag.STUDENT_ENTERED),
-                CircuitConnection(from_node="U1.pin_1", to_node="GND", tag=ClaimTag.STUDENT_ENTERED),
-                CircuitConnection(from_node="RA.terminal_1", to_node="VCC", tag=ClaimTag.STUDENT_ENTERED),
-                CircuitConnection(from_node="RA.terminal_2", to_node="U1.pin_7", tag=ClaimTag.STUDENT_ENTERED),
-                CircuitConnection(from_node="U1.pin_2", to_node="U1.pin_6", tag=ClaimTag.STUDENT_ENTERED),
-                CircuitConnection(from_node="RB.terminal_1", to_node="U1.pin_7", tag=ClaimTag.STUDENT_ENTERED),
-                CircuitConnection(from_node="RB.terminal_2", to_node="U1.pin_6", tag=ClaimTag.STUDENT_ENTERED),
-                CircuitConnection(from_node="C1.pos", to_node="U1.pin_6", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="NE555.pin_8", to_node="VCC", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="NE555.pin_4", to_node="VCC", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="NE555.pin_1", to_node="GND", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="R1.terminal_1", to_node="VCC", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="R1.terminal_2", to_node="NE555.pin_7", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="NE555.pin_2", to_node="NE555.pin_6", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="R2.terminal_1", to_node="NE555.pin_7", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="R2.terminal_2", to_node="NE555.pin_6", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="C1.pos", to_node="NE555.pin_6", tag=ClaimTag.STUDENT_ENTERED),
                 CircuitConnection(from_node="C1.neg", to_node="GND", tag=ClaimTag.STUDENT_ENTERED),
-                CircuitConnection(from_node="U1.pin_5", to_node="C2.terminal_1", tag=ClaimTag.STUDENT_ENTERED),
+                CircuitConnection(from_node="NE555.pin_5", to_node="C2.terminal_1", tag=ClaimTag.STUDENT_ENTERED),
                 CircuitConnection(from_node="C2.terminal_2", to_node="GND", tag=ClaimTag.STUDENT_ENTERED),
             ],
             missing_info=[],
@@ -195,7 +195,7 @@ class SessionService:
             session_id=generate_session_id(),
             owner_id=clean_owner,
             problem_description=(
-                "Prepared NE555 Astable Timer Demo (5 V, RA=10 kOhm, RB=47 kOhm, C1=10 uF, C2=10 nF)"
+                "Prepared NE555 astable timer example (5 V, R1=10 kΩ, R2=47 kΩ, C1=10 µF, C2=10 nF)"
             ),
             status=SessionStatus.INVESTIGATING,
             step=WorkflowStep.OBSERVE,

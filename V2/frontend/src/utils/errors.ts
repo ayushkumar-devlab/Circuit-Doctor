@@ -51,26 +51,26 @@ export function formatApiErrorMessage(err: unknown, fallback: string): string {
   if (err.status === 429) {
     const safeDetail = sanitizeErrorText(err.message, '')
     if (/daily|session|limit|quota/i.test(safeDetail)) {
-      return `AI request limit reached (HTTP 429): ${safeDetail}`
+      return `The daily or session limit has been reached: ${safeDetail}`
     }
-    return 'AI request limit or rate limit reached (HTTP 429). Your session is saved — please wait before trying again.'
+    return 'The daily or session limit has been reached. Your session is saved — please wait before trying again.'
   }
 
   if (err.status === 503) {
     if (err.sessionId) {
-      return `AI service is temporarily unavailable (HTTP 503). Your session (${err.sessionId}) and entered details are saved — please retry image analysis when ready.`
+      return `Image analysis is temporarily unavailable. Your session (${err.sessionId}) and entered details are saved — please retry when ready.`
     }
-    return 'AI service is temporarily unavailable (HTTP 503). Your session and entered details are saved — please retry when ready.'
+    return 'Image analysis is temporarily unavailable. Your session and entered details are saved — please retry when ready.'
   }
 
   if (err.status === 504) {
-    return 'AI service timed out (HTTP 504). Your session is saved — please try again.'
+    return 'Image analysis took too long to finish. Your session is saved — please try again.'
   }
 
   if (err.status === 409) {
     return sanitizeErrorText(
       err.message,
-      'This session step has already been completed or updated (HTTP 409). Sync or refresh to see the latest state.'
+      'This step has already been completed or updated. Refresh to see the latest state.'
     )
   }
 
@@ -79,13 +79,13 @@ export function formatApiErrorMessage(err: unknown, fallback: string): string {
   }
 
   if (err.status === 413) {
-    return 'The selected image exceeds the maximum allowed upload size (HTTP 413). Please choose a smaller image.'
+    return 'The selected image is too large. Please choose a smaller image.'
   }
 
   if (err.status === 0) {
     return sanitizeErrorText(
       err.message,
-      'Unable to reach the Circuit Doc backend. Verify the server is running.'
+      'Unable to reach Circuit Doc. Check your connection and try again.'
     )
   }
 

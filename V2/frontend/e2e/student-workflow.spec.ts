@@ -4,17 +4,17 @@ const apiUrl = 'http://127.0.0.1:18081'
 const activeSessionKey = 'circuit_doc_active_session_id_v2'
 
 const expectedConnections = [
-  ['U1.pin_8', 'VCC'],
-  ['U1.pin_4', 'VCC'],
-  ['U1.pin_1', 'GND'],
-  ['RA.terminal_1', 'VCC'],
-  ['RA.terminal_2', 'U1.pin_7'],
-  ['U1.pin_2', 'U1.pin_6'],
-  ['RB.terminal_1', 'U1.pin_7'],
-  ['RB.terminal_2', 'U1.pin_6'],
-  ['C1.pos', 'U1.pin_6'],
+  ['NE555.pin_8', 'VCC'],
+  ['NE555.pin_4', 'VCC'],
+  ['NE555.pin_1', 'GND'],
+  ['R1.terminal_1', 'VCC'],
+  ['R1.terminal_2', 'NE555.pin_7'],
+  ['NE555.pin_2', 'NE555.pin_6'],
+  ['R2.terminal_1', 'NE555.pin_7'],
+  ['R2.terminal_2', 'NE555.pin_6'],
+  ['C1.pos', 'NE555.pin_6'],
   ['C1.neg', 'GND'],
-  ['U1.pin_5', 'C2.terminal_1'],
+  ['NE555.pin_5', 'C2.terminal_1'],
   ['C2.terminal_2', 'GND'],
 ]
 
@@ -34,11 +34,10 @@ async function seedPendingSession(page: Page): Promise<void> {
 async function openManualCircuit(page: Page): Promise<void> {
   await page.goto('/')
   await expect(page.getByText('Circuit Doc Bench')).toBeVisible()
-  await expect(page.getByRole('banner')).toContainText('API: ONLINE')
   await seedPendingSession(page)
   await page.getByRole('button', { name: 'Enter Circuit Manually' }).click()
   await expect(
-    page.getByRole('heading', { name: 'Manual Circuit Entry (No AI Required)' })
+    page.getByRole('heading', { name: 'Manual Circuit Entry' })
   ).toBeVisible()
 }
 
@@ -72,13 +71,13 @@ test('student completes manual NE555 diagnosis, recovers after refresh, and open
 
   await expect(page.getByLabel('Topology')).toHaveValue('NE555 astable')
   await expect(page.getByLabel('IC / Variant')).toHaveValue('NE555')
-  await expect(page.getByLabel('Supply VCC (V)')).toHaveValue('5')
-  await expect(page.getByLabel('Supply Tol (±%)')).toHaveValue('5')
+  await expect(page.getByLabel('Supply voltage (V)')).toHaveValue('5')
+  await expect(page.getByLabel('Supply tolerance (±%)')).toHaveValue('5')
 
   const expectedComponents = [
-    ['U1', '', '', ''],
-    ['RA', '10', 'kOhm', '5'],
-    ['RB', '47', 'kOhm', '5'],
+    ['NE555', '', '', ''],
+    ['R1', '10', 'kOhm', '5'],
+    ['R2', '47', 'kOhm', '5'],
     ['C1', '10', 'uF', '10'],
     ['C2', '10', 'nF', '10'],
   ]
@@ -153,7 +152,7 @@ test('student completes manual NE555 diagnosis, recovers after refresh, and open
     page.getByRole('heading', { name: 'DIAGNOSTIC REPORT' })
   ).toBeVisible()
   await expect(
-    page.getByText('Circuit Verified (Resolved via Deterministic Match)')
+    page.getByText('Circuit Verified')
   ).toBeVisible()
   expect(browserErrors).toEqual([])
 })

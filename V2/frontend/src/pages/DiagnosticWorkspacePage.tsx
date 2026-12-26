@@ -20,6 +20,11 @@ import type {
 } from '../types/api'
 import { formatApiErrorMessage } from '../utils/errors'
 import { mergeObservationResponse } from '../utils/recovery'
+import {
+  formatComponentName,
+  formatMeasurementUnit,
+  formatStudentText,
+} from '../utils/formatters'
 
 interface DiagnosticWorkspacePageProps {
   session: SessionDetailResponse
@@ -149,12 +154,12 @@ export function DiagnosticWorkspacePage({
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs text-text-muted">Supply VCC</div>
+                  <div className="text-xs text-text-muted">Supply voltage</div>
                   <div className="font-mono text-xs text-text tabular-nums">
                     {circuit.vcc_volts !== null &&
                     circuit.vcc_volts !== undefined
                       ? `${circuit.vcc_volts} V`
-                      : 'Unknown'}
+                      : 'Not available'}
                     {circuit.vcc_tolerance_pct !== null &&
                     circuit.vcc_tolerance_pct !== undefined
                       ? ` (±${circuit.vcc_tolerance_pct}%)`
@@ -174,12 +179,12 @@ export function DiagnosticWorkspacePage({
                       className="flex items-center justify-between gap-1 text-xs border border-border bg-surface-raised/40 px-2 py-1 rounded-sm"
                     >
                       <span className="font-mono text-text">
-                        {c.name}{' '}
+                        {formatComponentName(c.name, c.kind)}{' '}
                         <span className="text-text-muted">({c.kind})</span>
                       </span>
                       <span className="font-mono text-primary tabular-nums">
                         {c.value !== null && c.value !== undefined
-                          ? `${c.value} ${c.unit || ''}`
+                          ? `${c.value} ${formatMeasurementUnit(c.unit)}`
                           : '—'}
                       </span>
                     </li>
@@ -194,7 +199,7 @@ export function DiagnosticWorkspacePage({
                   </div>
                   <ul className="list-disc list-inside text-xs text-text space-y-0.5">
                     {session.missing_information.map((m, idx) => (
-                      <li key={idx}>{m}</li>
+                      <li key={idx}>{formatStudentText(m)}</li>
                     ))}
                   </ul>
                 </div>
@@ -216,7 +221,7 @@ export function DiagnosticWorkspacePage({
                           .verdict.verdict === 'MISMATCH'
                       ? 'The latest measurement did not match the expected value. Inspect the highlighted hypothesis, check power/wiring on the bench, and review the diagnostic report.'
                       : session.software_analysis?.supported
-                        ? 'All planned bench tests for this stage are complete. Compare your bench results against the Theoretical Software Analysis below or open the diagnostic report.'
+                        ? 'All planned checks for this stage are complete. Compare your measurements with the calculated circuit results below, or open the diagnostic report.'
                         : 'All planned tests for this stage are complete. Review the hypothesis ledger and open the diagnostic report for documented findings and limitations.'}
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -241,7 +246,7 @@ export function DiagnosticWorkspacePage({
 
           {session.software_analysis && (
             <ChamferPanel
-              label="THEORETICAL SOFTWARE ANALYSIS"
+              label="CALCULATED CIRCUIT ANALYSIS"
               rightSlot={
                 <span className="px-2 py-0.5 text-[10px] font-mono uppercase border border-info/50 bg-info/10 text-info rounded-sm">
                   {session.software_analysis.source_label} — NOT MEASURED
@@ -359,7 +364,7 @@ export function DiagnosticWorkspacePage({
                         </span>
                       </div>
                     </div>
-                    <p className="text-text">{entry.message}</p>
+                    <p className="text-text">{formatStudentText(entry.message)}</p>
                   </li>
                 ))}
               </ul>

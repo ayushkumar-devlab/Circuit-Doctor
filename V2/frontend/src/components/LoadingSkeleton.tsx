@@ -1,5 +1,5 @@
 export function LoadingSkeleton({
-  message = 'Analysing evidence...',
+  message = 'Reviewing the evidence...',
 }: {
   message?: string
 }) {
@@ -13,7 +13,6 @@ export function LoadingSkeleton({
         <span className="font-mono text-xs text-info uppercase tracking-wider">
           {message}
         </span>
-        <span className="font-mono text-xs text-text-muted">WAIT</span>
       </div>
       <div className="space-y-2 animate-pulse">
         <div className="h-3 bg-surface-raised rounded-sm w-3/4" />

@@ -165,6 +165,35 @@ class TestNE555ReferencePack(unittest.TestCase):
             confirmed_by_student=True,
         )
 
+    def test_canonical_names_validate_and_legacy_names_remain_compatible(self):
+        canonical = self._full_ne555_astable_circuit()
+        canonical.components = [
+            ComponentSpec(
+                name="NE555" if comp.name == "U1" else ("R1" if comp.name == "RA" else ("R2" if comp.name == "RB" else comp.name)),
+                kind=comp.kind,
+                value=comp.value,
+                unit=comp.unit,
+                tolerance_pct=comp.tolerance_pct,
+                confidence=comp.confidence,
+                tag=comp.tag,
+            )
+            for comp in canonical.components
+        ]
+        canonical.connections = [
+            CircuitConnection(
+                from_node=conn.from_node.replace("U1.", "NE555.").replace("RA.", "R1.").replace("RB.", "R2."),
+                to_node=conn.to_node.replace("U1.", "NE555.").replace("RA.", "R1.").replace("RB.", "R2."),
+                tag=conn.tag,
+                notes=conn.notes,
+            )
+            for conn in canonical.connections
+        ]
+
+        canonical_result = validate_ne555_astable_connections(canonical)
+        legacy_result = validate_ne555_astable_connections(self._full_ne555_astable_circuit())
+        self.assertTrue(canonical_result.topology_verified)
+        self.assertTrue(legacy_result.topology_verified)
+
     def test_astable_connection_validation_complete_and_missing(self):
         # Complete 8-connection astable circuit passes
         res_ok = validate_ne555_astable_connections(self._full_ne555_astable_circuit())

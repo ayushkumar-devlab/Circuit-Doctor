@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { Hypothesis } from '../types/api'
+import { formatStudentText } from '../utils/formatters'
 import { ClaimTagBadge, HypothesisStatusBadge } from './Badges'
 
 export function HypothesisLedger({
@@ -38,11 +39,11 @@ export function HypothesisLedger({
                 <HypothesisStatusBadge status={hyp.status} />
               </div>
             </div>
-            <h3 className="text-sm font-semibold text-text">{hyp.title}</h3>
-            <p className="text-xs text-text-muted">{hyp.evidence_summary}</p>
+            <h3 className="text-sm font-semibold text-text">{formatStudentText(hyp.title)}</h3>
+            <p className="text-xs text-text-muted">{formatStudentText(hyp.evidence_summary)}</p>
             {hyp.rationale && (
               <p className="text-xs text-text border-t border-border/60 pt-1.5">
-                {hyp.rationale}
+                {formatStudentText(hyp.rationale)}
               </p>
             )}
           </div>
@@ -81,7 +82,7 @@ export function HypothesisLedger({
                     {hyp.title}
                   </h3>
                   {hyp.rationale && (
-                    <p className="text-xs text-text-muted">{hyp.rationale}</p>
+                    <p className="text-xs text-text-muted">{formatStudentText(hyp.rationale)}</p>
                   )}
                 </div>
               ))}

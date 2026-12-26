@@ -32,8 +32,7 @@ function monitorBrowserIssues(page: Page, expectedHttpStatuses = [404]): string[
 
 async function clickDemo(page: Page): Promise<void> {
   await page.goto('/')
-  await expect(page.getByRole('banner')).toContainText('API: ONLINE')
-  await page.getByRole('button', { name: 'Try NE555 Demo' }).click()
+  await page.getByRole('button', { name: 'Try NE555 Example' }).click()
   await expect(
     page.getByRole('heading', { name: 'Prepared NE555 Demo — Review and Confirm' })
   ).toBeVisible()
@@ -53,8 +52,8 @@ test('student confirms, measures, recovers, and reports the NE555 demo', async (
   expect(guestCookie).toBeDefined()
 
   await expect(page.getByLabel('Topology')).toHaveValue('NE555 astable')
-  await expect(page.getByLabel('IC Variant')).toHaveValue('NE555')
-  await expect(page.getByLabel('Supply VCC (V)')).toHaveValue('5')
+  await expect(page.getByLabel('Timer IC')).toHaveValue('NE555')
+  await expect(page.getByLabel('Supply voltage (V)')).toHaveValue('5')
   await expect(page.getByLabel('Component 2 value')).toHaveValue('10')
   await expect(page.getByLabel('Component 3 value')).toHaveValue('47')
   await expect(page.getByLabel('Component 4 value')).toHaveValue('10')
@@ -75,7 +74,7 @@ test('student confirms, measures, recovers, and reports the NE555 demo', async (
 
   await page.getByRole('button', { name: 'Confirm Circuit & Start NE555 Demo' }).click()
   await page.getByRole('dialog').getByRole('button', {
-    name: 'Confirm & Start Deterministic Demo',
+    name: 'Confirm & Start NE555 Example',
   }).click()
   await expect(
     page.getByRole('heading', { name: 'CURRENT DIAGNOSTIC TEST' })
@@ -122,7 +121,7 @@ test('demo circuit confirmation is usable on a narrow screen', async ({ page }) 
   )
 
   await clickDemo(page)
-  await expect(page.getByLabel('Supply VCC (V)')).toHaveValue('5')
+  await expect(page.getByLabel('Supply voltage (V)')).toHaveValue('5')
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth
@@ -152,7 +151,6 @@ test('another guest cannot open a demo session by its ID', async ({
   const secondPage = await secondContext.newPage()
   const secondGuestIssues = monitorBrowserIssues(secondPage)
   await secondPage.goto('/')
-  await expect(secondPage.getByRole('banner')).toContainText('API: ONLINE')
   await secondPage.getByLabel('Open Session by ID').fill(sessionId!)
   await secondPage.getByRole('button', { name: 'Open' }).click()
   await expect(secondPage.getByText('Session not found.', { exact: true })).toBeVisible()
@@ -176,9 +174,9 @@ test('unavailable image analysis preserves recovery and manual/demo options', as
   )
   await page.getByRole('button', { name: 'Analyse Circuit' }).click()
   await expect(
-    page.getByText(/AI service is temporarily unavailable/i)
+    page.getByText(/Image analysis is temporarily unavailable/i)
   ).toBeVisible()
   await expect(page.getByRole('button', { name: 'Enter Circuit Manually' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Try NE555 Demo' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Try NE555 Example' })).toBeVisible()
   expect(issues).toEqual([])
 })

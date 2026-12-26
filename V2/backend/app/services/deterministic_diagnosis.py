@@ -156,8 +156,8 @@ def _ne555_vcc_in_range(vcc_volts: Optional[float]) -> bool:
 def _find_timing_components(
     circuit: CircuitModel,
 ) -> tuple[Optional[ComponentSpec], Optional[ComponentSpec], Optional[ComponentSpec]]:
-    ra = next((c for c in circuit.components if c.name.strip().upper() == "RA"), None)
-    rb = next((c for c in circuit.components if c.name.strip().upper() == "RB"), None)
+    ra = next((c for c in circuit.components if c.name.strip().upper() in ("R1", "RA")), None)
+    rb = next((c for c in circuit.components if c.name.strip().upper() in ("R2", "RB")), None)
     cap = next(
         (c for c in circuit.components if c.name.strip().upper() in ("C", "C1")), None
     )
@@ -209,14 +209,14 @@ def _build_ne555_frequency_test(
                     abs(timing.frequency_hz - timing.frequency_min_hz),
                 )
                 tol_pct = round((half_span / timing.frequency_hz) * 100.0, 2)
-                tol_just = "Propagated from student-supplied RA, RB, and C tolerances."
+                tol_just = "Calculated from the tolerances entered for R1, R2, and C1."
         except ValueError:
             pass
 
     return TestStep(
         test_id=test_id,
-        objective="Measure NE555 output oscillation frequency at Pin 3",
-        instrument="Oscilloscope or Frequency Counter",
+        objective="Measure the NE555 output frequency at Pin 3",
+        instrument="Oscilloscope or frequency counter",
         test_point="Pin 3 (OUT) to Pin 1 (GND)",
         procedure=[
             "Verify power supply is within NE555 limits (4.5 V to 16 V).",
@@ -256,11 +256,11 @@ def generate_deterministic_initial_diagnosis(
             ),
             Hypothesis(
                 id="H2",
-                title="Astable RC timing network (RA, RB, C) fault or wrong frequency",
+                title="Timing network (R1, R2, C1) fault or incorrect frequency",
                 evidence_summary="Pending Pin 3 output frequency verification.",
                 tag=ClaimTag.ASSUMED,
                 status=HypothesisStatus.OPEN,
-                rationale="Open, shorted, or incorrect RA/RB/C prevents expected astable timing.",
+                rationale="An open, shorted, or incorrect R1, R2, or C1 can prevent the expected astable timing.",
             ),
         ]
         if topo_val.missing_connections or topo_val.incorrect_connections or topo_val.ambiguous_connections:
@@ -311,7 +311,7 @@ def generate_deterministic_initial_diagnosis(
         return (
             hyps,
             t1,
-            "Manual deterministic mode (NE555 reference pack): start by verifying Pin 4 (RESET) voltage.",
+            "NE555 reference check: start by verifying the Pin 4 (RESET) voltage.",
         )
 
     # Unsupported IC, non-NE555 variant, or out-of-range/missing VCC -> never fabricate specs
@@ -350,7 +350,7 @@ def generate_deterministic_initial_diagnosis(
     return (
         hyps,
         t1,
-        "Manual deterministic mode (unsupported topology/variant): expected values set to Unknown.",
+        "Unsupported circuit or timer variant: no reference reading is available.",
     )
 
 
@@ -404,8 +404,8 @@ def generate_deterministic_followup_diagnosis(
         )
 
     note = (
-        f"Manual deterministic evaluation recorded {latest_verdict.verdict.value} "
-        f"for {latest_measurement.test_id}."
+        f"The measurement for {latest_measurement.test_id} is "
+        f"{latest_verdict.verdict.value.lower()} against the calculated reading."
     )
     return proposals, next_test, note
 
@@ -450,7 +450,7 @@ def compute_software_analysis(
             source_label="CALCULATED",
             datasheet_reference=NE555_DATASHEET_REF.page_note,
             notes=(
-                "Cannot compute theoretical NE555 timing: RA, RB, and C1/C values with units "
+                "Cannot calculate the NE555 timing: R1, R2, and C1 values and units "
                 "are required in the confirmed circuit."
             ),
         )

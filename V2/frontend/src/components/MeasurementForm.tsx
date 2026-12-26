@@ -20,15 +20,15 @@ interface MeasurementFormProps {
 }
 
 const UNIT_LABELS: Record<MeasurementUnit, string> = {
-  V: 'V (Voltage)',
-  mA: 'mA (Current)',
-  Hz: 'Hz (Frequency)',
-  Ohm: 'Ohm (Resistance)',
-  kOhm: 'kOhm (Resistance)',
-  MOhm: 'MOhm (Resistance)',
-  CONTINUITY: 'CONTINUITY (Beep / Open)',
-  HIGH: 'HIGH (Logic)',
-  LOW: 'LOW (Logic)',
+  V: 'V — Voltage',
+  mA: 'mA — Current',
+  Hz: 'Hz — Frequency',
+  Ohm: 'Ω — Resistance',
+  kOhm: 'kΩ — Resistance',
+  MOhm: 'MΩ — Resistance',
+  CONTINUITY: 'Continuity — connected or open',
+  HIGH: 'High — logic level',
+  LOW: 'Low — logic level',
 }
 
 export function MeasurementForm({
@@ -87,13 +87,13 @@ export function MeasurementForm({
     setValidationError(null)
 
     if (!effectiveTestId) {
-      setValidationError('No active diagnostic test is available for measurement.')
+      setValidationError('There is no current test waiting for a measurement.')
       return
     }
 
     if (!areUnitsCompatible(activeTest?.expected_unit, unit)) {
       setValidationError(
-        `Selected unit '${unit}' is incompatible with expected unit '${activeTest?.expected_unit}'.`
+        `The selected unit (${unit}) does not match the unit needed for this test (${activeTest?.expected_unit}).`
       )
       return
     }

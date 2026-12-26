@@ -9,7 +9,6 @@ import { ApiError, apiClient } from './services/api'
 import type {
   ConfirmSessionResponse,
   CreateSessionResponse,
-  HealthResponse,
   ObservationResponse,
   RecentSessionSummary,
   SessionDetailResponse,
@@ -31,8 +30,6 @@ import {
 
 export function App() {
   const [view, setView] = useState<AppView>('dashboard')
-  const [health, setHealth] = useState<HealthResponse | null>(null)
-  const [healthError, setHealthError] = useState<string | null>(null)
 
   const [session, setSession] = useState<SessionDetailResponse | null>(null)
   const [pendingPerceptionSession, setPendingPerceptionSession] =
@@ -48,16 +45,7 @@ export function App() {
   useEffect(() => {
     apiClient
       .getHealth()
-      .then((res) => {
-        setHealth(res)
-        setHealthError(null)
-      })
-      .catch((err) => {
-        setHealth(null)
-        setHealthError(
-          err instanceof ApiError ? err.message : 'Backend unreachable'
-        )
-      })
+      .catch(() => undefined)
   }, [])
 
   // Restore active session across page refreshes
@@ -206,8 +194,6 @@ export function App() {
       currentView={view}
       hasSession={Boolean(session)}
       isConfirmed={isConfirmed}
-      health={health}
-      healthError={healthError}
       onNavigate={(target) => {
         setHydrateError(null)
         setView(target)

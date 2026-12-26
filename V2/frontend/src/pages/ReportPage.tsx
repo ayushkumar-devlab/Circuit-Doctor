@@ -12,7 +12,12 @@ import { LoadingSkeleton } from '../components/LoadingSkeleton'
 import { apiClient } from '../services/api'
 import type { SessionReportResponse } from '../types/api'
 import { formatApiErrorMessage } from '../utils/errors'
-import { formatMeasurementTolerance } from '../utils/formatters'
+import {
+  formatComponentName,
+  formatMeasurementTolerance,
+  formatMeasurementUnit,
+  formatStudentText,
+} from '../utils/formatters'
 
 interface ReportPageProps {
   sessionId: string
@@ -116,8 +121,8 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
                 {report.circuit_source === 'demo_example'
                   ? 'Prepared NE555 Demo Example'
                   : report.circuit_source === 'student_manual'
-                    ? 'Student-Entered (Manual)'
-                    : 'AI-Perceived + Confirmed'}
+                    ? 'Entered manually'
+                    : 'Detected from photo and confirmed'}
               </span>
             </div>
             <div>
@@ -130,10 +135,10 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
 
           {report.diagnostic_mode === 'manual_only' && (
             <div className="border border-warning/60 bg-warning/10 p-3 rounded-sm text-xs text-text">
-              <strong className="text-warning">Manual Diagnostic Mode:</strong>{' '}
-              AI perception/reasoning was bypassed. Expected values are derived
-              only from verified reference packs (NE555 astable) or marked{' '}
-              <span className="font-mono">Unknown</span> for unsupported circuits.
+              <strong className="text-warning">Manual circuit entry:</strong>{' '}
+              This circuit was entered manually rather than detected from a photograph. Expected values are based
+              on the available NE555 reference data. For unsupported circuits, expected values are shown as{' '}
+              <span className="font-mono">Not available</span>.
             </div>
           )}
 
@@ -166,7 +171,7 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
             <div className="text-sm">
               <div className="font-semibold">
                 {report.verified
-                  ? 'Circuit Verified (Resolved via Deterministic Match)'
+                  ? 'Circuit Verified'
                   : `Not Fully Verified (${report.final_status})`}
               </div>
               {report.resolved_by_verdict_id && (
@@ -181,7 +186,7 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
             <h3 className="text-xs uppercase tracking-wider text-text-muted print-muted">
               Problem Description
             </h3>
-            <p className="text-sm mt-1">{report.problem_description}</p>
+            <p className="text-sm mt-1">{formatStudentText(report.problem_description)}</p>
           </div>
         </div>
       </ChamferPanel>
@@ -202,12 +207,12 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
               </div>
             </div>
             <div>
-              <div className="text-xs text-text-muted print-muted">VCC</div>
+              <div className="text-xs text-text-muted print-muted">Supply voltage</div>
               <div className="font-mono tabular-nums">
                 {report.confirmed_circuit?.vcc_volts !== null &&
                 report.confirmed_circuit?.vcc_volts !== undefined
                   ? `${report.confirmed_circuit.vcc_volts} V`
-                  : 'Unknown'}
+                  : 'Not available'}
               </div>
             </div>
           </div>
@@ -223,12 +228,12 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
                   className="border border-border p-2 rounded-sm flex items-center justify-between text-xs"
                 >
                   <span className="font-mono">
-                    {c.name} ({c.kind})
+                    {formatComponentName(c.name, c.kind)}
                   </span>
                   <div className="flex items-center gap-2">
                     <span className="font-mono tabular-nums">
                       {c.value !== null && c.value !== undefined
-                        ? `${c.value} ${c.unit || ''}`
+                        ? `${c.value} ${formatMeasurementUnit(c.unit)}`
                         : '—'}
                     </span>
                     <ClaimTagBadge tag={c.tag} />
@@ -247,7 +252,7 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
                 {report.connections.map((conn, idx) => (
                   <li key={idx} className="flex items-center justify-between border border-border px-2 py-1 rounded-sm">
                     <span>
-                      {conn.from_node} → {conn.to_node}
+                      {formatStudentText(conn.from_node)} → {formatStudentText(conn.to_node)}
                     </span>
                     <ClaimTagBadge tag={conn.tag} />
                   </li>
@@ -272,15 +277,15 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono font-semibold">
-                    {t.test_id}: {t.objective}
+                    {t.test_id}: {formatStudentText(t.objective)}
                   </span>
                   <span className="font-mono uppercase text-text-muted print-muted">
                     {t.completed ? 'COMPLETED' : 'PENDING'}
                   </span>
                 </div>
                 <div className="font-mono text-text-muted print-muted">
-                  Instrument: {t.instrument} | Point: {t.test_point} | Expected:{' '}
-                  {t.expected_result_text || 'Unknown'}
+                  Instrument: {formatStudentText(t.instrument)} | Point: {formatStudentText(t.test_point)} | Expected:{' '}
+                  {formatStudentText(t.expected_result_text) || 'Not available'}
                 </div>
               </li>
             ))}
@@ -290,7 +295,7 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
 
       {report.software_analysis && (
         <ChamferPanel
-          label="THEORETICAL SOFTWARE ANALYSIS"
+          label="CALCULATED CIRCUIT ANALYSIS"
           rightSlot={
             <span className="px-2 py-0.5 text-[10px] font-mono uppercase border border-info/50 bg-info/10 text-info rounded-sm">
               {report.software_analysis.source_label} — NOT MEASURED OR SIMULATED
@@ -324,7 +329,7 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
         </ChamferPanel>
       )}
 
-      <ChamferPanel label="MEASUREMENTS &amp; DETERMINISTIC VERDICTS">
+      <ChamferPanel label="MEASUREMENTS &amp; COMPARISONS">
         {report.measurements.length === 0 ? (
           <p className="text-sm text-text-muted print-muted">
             No measurements recorded.
@@ -338,7 +343,7 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono font-semibold">
-                    {m.test_id} — {m.target_quantity}
+                    {m.test_id} — {formatStudentText(m.target_quantity)}
                   </span>
                   <VerdictBadge verdict={m.verdict} />
                 </div>
@@ -346,13 +351,13 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
                   <div>
                     Expected:{' '}
                     {m.expected_value !== null && m.expected_value !== undefined
-                      ? `${m.expected_value} ${m.expected_unit || ''}`
-                      : 'Unknown'}
+                      ? `${m.expected_value} ${formatMeasurementUnit(m.expected_unit)}`
+                      : 'Not available'}
                   </div>
                   <div>
                     Measured:{' '}
                     {m.measured_value !== null && m.measured_value !== undefined
-                      ? `${m.measured_value} ${m.measured_unit || ''}`
+                      ? `${m.measured_value} ${formatMeasurementUnit(m.measured_unit)}`
                       : '—'}
                   </div>
                   <div>
@@ -365,10 +370,10 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
                     })}
                   </div>
                 </div>
-                <p>{m.reasoning}</p>
+                <p>{formatStudentText(m.reasoning)}</p>
                 {m.tolerance_justification && (
                   <p className="text-text-muted print-muted">
-                    Tolerance basis: {m.tolerance_justification}
+                    Tolerance basis: {formatStudentText(m.tolerance_justification)}
                   </p>
                 )}
               </div>
@@ -391,14 +396,14 @@ export function ReportPage({ sessionId, onBack }: ReportPageProps) {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono font-semibold">
-                    {h.id}: {h.title}
+                    {h.id}: {formatStudentText(h.title)}
                   </span>
                   <HypothesisStatusBadge status={h.status} />
                 </div>
                 <p className="text-text-muted print-muted">
-                  {h.evidence_summary}
+                  {formatStudentText(h.evidence_summary)}
                 </p>
-                {h.rationale && <p>{h.rationale}</p>}
+                {h.rationale && <p>{formatStudentText(h.rationale)}</p>}
               </li>
             ))}
           </ul>

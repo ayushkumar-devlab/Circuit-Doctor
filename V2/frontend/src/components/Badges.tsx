@@ -45,7 +45,7 @@ export function ManualModeBadge() {
   return (
     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-mono uppercase border border-warning bg-warning/10 text-warning rounded-sm">
       <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-      Manual Diagnostic Mode
+      Manual Entry Mode
     </span>
   )
 }

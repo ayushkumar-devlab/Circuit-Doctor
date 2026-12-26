@@ -16,6 +16,8 @@ import type {
   SessionDetailResponse,
 } from '../types/api'
 import { formatApiErrorMessage } from '../utils/errors'
+import { formatMeasurementUnit, formatStudentText } from '../utils/formatters'
+import { normalizeNE555ComponentNames } from '../utils/templates'
 
 interface ConfirmationPageProps {
   session: SessionDetailResponse
@@ -30,7 +32,9 @@ export function ConfirmationPage({
 }: ConfirmationPageProps) {
   const submitLockRef = useRef(false)
   const [model, setModel] = useState<CircuitModel>(() =>
-    structuredClone(session.confirmed_circuit ?? session.detected_circuit)
+    normalizeNE555ComponentNames(
+      structuredClone(session.confirmed_circuit ?? session.detected_circuit)
+    )
   )
   const [savedConfirmedOnServer, setSavedConfirmedOnServer] = useState(() =>
     Boolean(session.confirmed_circuit)
@@ -41,7 +45,9 @@ export function ConfirmationPage({
 
   useEffect(() => {
     setModel(
-      structuredClone(session.confirmed_circuit ?? session.detected_circuit)
+      normalizeNE555ComponentNames(
+        structuredClone(session.confirmed_circuit ?? session.detected_circuit)
+      )
     )
     setSavedConfirmedOnServer(Boolean(session.confirmed_circuit))
   }, [session.session_id, session.confirmed_circuit, session.detected_circuit])
@@ -99,7 +105,7 @@ export function ConfirmationPage({
       connections: [
         ...prev.connections,
         {
-          from_node: 'U1.pin_1',
+          from_node: 'NE555.pin_1',
           to_node: 'GND.neg',
           tag: 'OBSERVED',
           notes: '',
@@ -120,7 +126,7 @@ export function ConfirmationPage({
     const trimmedVariant = model.variant.trim()
     const trimmedTopology = model.topology.trim()
     if (!trimmedTopology || !trimmedVariant) {
-      setError('Topology and IC Variant are required before confirming.')
+      setError('Topology and timer IC are required before confirming.')
       return
     }
     submitLockRef.current = true
@@ -210,8 +216,8 @@ export function ConfirmationPage({
               {isDemo
                 ? 'Review the prepared 5 V circuit, component values, and all 12 connections. The timing values below are calculated examples, not measurements from physical hardware.'
                 : isManualSource
-                ? 'Review your manually entered components, tolerances, and connections below before starting deterministic diagnosis.'
-                : 'Review the AI-perceived components, values, and connections below. Correct any missing or misread values before starting electrical diagnosis.'}
+                ? 'Review the components, tolerances, and connections you entered. Correct anything that does not match your circuit before starting the diagnosis.'
+                : 'Review the detected components, values, and connections below. Correct any missing or misread details before starting the diagnosis.'}
             </p>
           </div>
         </div>
@@ -255,7 +261,7 @@ export function ConfirmationPage({
                   htmlFor="conf-variant"
                   className="block text-xs text-text-muted mb-1"
                 >
-                  IC Variant
+                  Timer IC
                 </label>
                 <input
                   id="conf-variant"
@@ -274,7 +280,7 @@ export function ConfirmationPage({
                   htmlFor="conf-vcc"
                   className="block text-xs text-text-muted mb-1"
                 >
-                  Supply VCC (V)
+                  Supply voltage (V)
                 </label>
                 <input
                   id="conf-vcc"
@@ -300,7 +306,7 @@ export function ConfirmationPage({
                   htmlFor="conf-vcc-tol"
                   className="block text-xs text-text-muted mb-1"
                 >
-                  Supply Tol (±%)
+                  Supply tolerance (±%)
                 </label>
                 <input
                   id="conf-vcc-tol"
@@ -328,7 +334,7 @@ export function ConfirmationPage({
               model.vcc_volts === null ||
               model.vcc_volts === undefined) && (
               <div className="border border-info/40 bg-info/10 p-2.5 rounded-sm text-xs text-text-muted">
-                Specify the IC variant (e.g. <span className="font-mono text-text">NE555</span>) and Supply VCC (e.g. <span className="font-mono text-text">5</span> V) to enable deterministic reference checks.
+                Specify the timer IC (for example <span className="font-mono text-text">NE555</span>) and supply voltage (for example <span className="font-mono text-text">5</span> V) to enable reference checks.
               </div>
             )}
 
@@ -339,7 +345,7 @@ export function ConfirmationPage({
                 </div>
                 <ul className="list-disc list-inside text-xs text-text space-y-0.5">
                   {model.missing_info.map((m, idx) => (
-                    <li key={idx}>{m}</li>
+                    <li key={idx}>{formatStudentText(m)}</li>
                   ))}
                 </ul>
               </div>
@@ -508,7 +514,7 @@ export function ConfirmationPage({
                   <th className="py-2 pr-2">Value</th>
                   <th className="py-2 pr-2">Unit</th>
                   <th className="py-2 pr-2">Tol (%)</th>
-                  <th className="py-2 pr-2">Conf</th>
+                  <th className="py-2 pr-2">Confidence</th>
                   <th className="py-2 pr-2">Tag</th>
                   <th className="py-2 text-right">Action</th>
                 </tr>
@@ -556,8 +562,7 @@ export function ConfirmationPage({
                       />
                     </td>
                     <td className="py-2 pr-2">
-                      <input
-                        type="text"
+                              <select
                         aria-label={`Component ${idx + 1} unit`}
                         value={comp.unit ?? ''}
                         disabled={inputsLocked}
@@ -566,9 +571,15 @@ export function ConfirmationPage({
                             unit: e.target.value || null,
                           })
                         }
-                        placeholder="kOhm / uF"
                         className="w-20 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
-                      />
+                              >
+                                <option value="">—</option>
+                                {['Ohm', 'kOhm', 'MOhm', 'uF', 'nF', 'V', 'mA', 'Hz'].map((unit) => (
+                                  <option key={unit} value={unit}>
+                                    {formatMeasurementUnit(unit)}
+                                  </option>
+                                ))}
+                              </select>
                     </td>
                     <td className="py-2 pr-2">
                       <input
@@ -636,7 +647,7 @@ export function ConfirmationPage({
                 onClick={() => handleConfirm(true)}
                 className="px-4 py-2.5 border border-warning text-warning hover:bg-warning/10 font-semibold text-sm rounded-sm disabled:opacity-40"
               >
-                Continue in Manual-Only Mode (No AI)
+                Continue with Manual Entry
               </button>
               <button
                 type="button"
@@ -671,7 +682,7 @@ export function ConfirmationPage({
                 onClick={() => handleConfirm(true)}
                 className="px-4 py-2.5 border border-border text-text hover:bg-surface-raised text-sm rounded-sm disabled:opacity-40"
               >
-                Continue in Manual-Only Mode (No AI)
+                Continue with Manual Entry
               </button>
               <button
                 type="button"
@@ -693,14 +704,14 @@ export function ConfirmationPage({
         title="Confirm Circuit Model"
         description={
           isDemo
-            ? 'Confirm the prepared NE555 example to start deterministic tests. No AI provider is used, and the calculated timing values are not physical measurements.'
+            ? 'Confirm the prepared NE555 example to begin the checks. The timing values are calculated examples, not physical measurements.'
             : isManualMode
-            ? 'Confirming locks this student-entered circuit model for deterministic backend diagnostics (no AI calls). Proceed?'
-            : 'Confirming locks this circuit structure as the reference for backend hypothesis generation and deterministic test expectations. Proceed?'
+            ? 'Confirming will lock this student-entered circuit for the diagnosis. No external explanation service is used. Proceed?'
+            : 'Confirming will lock this circuit as the reference for the diagnosis and expected readings. Proceed?'
         }
         confirmLabel={
           isDemo
-            ? 'Confirm & Start Deterministic Demo'
+            ? 'Confirm & Start NE555 Example'
             : isManualMode
               ? 'Confirm & Start Manual Mode'
               : 'Confirm & Generate Tests'

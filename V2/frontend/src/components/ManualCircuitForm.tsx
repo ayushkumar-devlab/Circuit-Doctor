@@ -8,6 +8,7 @@ import type {
   CreateSessionResponse,
 } from '../types/api'
 import { formatApiErrorMessage } from '../utils/errors'
+import { formatMeasurementUnit } from '../utils/formatters'
 import { NE555_ASTABLE_EXAMPLE_TEMPLATE } from '../utils/templates'
 
 interface ManualCircuitFormProps {
@@ -18,7 +19,7 @@ interface ManualCircuitFormProps {
 
 const DEFAULT_COMPONENTS: ComponentSpec[] = [
   {
-    name: 'U1',
+    name: 'NE555',
     kind: 'IC',
     value: null,
     unit: null,
@@ -27,7 +28,7 @@ const DEFAULT_COMPONENTS: ComponentSpec[] = [
     tag: 'STUDENT_ENTERED',
   },
   {
-    name: 'RA',
+    name: 'R1',
     kind: 'resistor',
     value: 1,
     unit: 'kOhm',
@@ -36,7 +37,7 @@ const DEFAULT_COMPONENTS: ComponentSpec[] = [
     tag: 'STUDENT_ENTERED',
   },
   {
-    name: 'RB',
+    name: 'R2',
     kind: 'resistor',
     value: 10,
     unit: 'kOhm',
@@ -45,7 +46,7 @@ const DEFAULT_COMPONENTS: ComponentSpec[] = [
     tag: 'STUDENT_ENTERED',
   },
   {
-    name: 'C',
+    name: 'C1',
     kind: 'capacitor',
     value: 10,
     unit: 'uF',
@@ -69,8 +70,8 @@ export function ManualCircuitForm({
     structuredClone(DEFAULT_COMPONENTS)
   )
   const [connections, setConnections] = useState<CircuitConnection[]>([
-    { from_node: 'U1.pin_1', to_node: 'GND', tag: 'STUDENT_ENTERED', notes: '' },
-    { from_node: 'U1.pin_8', to_node: 'VCC', tag: 'STUDENT_ENTERED', notes: '' },
+    { from_node: 'NE555.pin_1', to_node: 'GND', tag: 'STUDENT_ENTERED', notes: '' },
+    { from_node: 'NE555.pin_8', to_node: 'VCC', tag: 'STUDENT_ENTERED', notes: '' },
   ])
   const [missingNotes, setMissingNotes] = useState('')
   const [templateLoaded, setTemplateLoaded] = useState(false)
@@ -147,7 +148,7 @@ export function ManualCircuitForm({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-info">
-            Manual Circuit Entry (No AI Required)
+            Manual Circuit Entry
           </h3>
           <p className="text-xs text-text-muted">
             Student-entered items are tagged <span className="font-mono text-info">STUDENT ENTERED</span>{' '}
@@ -180,7 +181,7 @@ export function ManualCircuitForm({
           className="border border-primary/50 bg-primary/10 px-3 py-2 rounded-sm text-xs text-text"
         >
           <strong className="text-primary">Example Circuit Loaded (Student-Editable):</strong>{' '}
-          NE555 Astable (5 V, RA=10 kOhm, RB=47 kOhm, C1=10 uF, C2=10 nF, 12 connections).
+          NE555 astable circuit (5 V, R1=10 kΩ, R2=47 kΩ, C1=10 µF, C2=10 nF, 12 connections).
           Review and edit any value or connection to match your actual circuit before submitting.
         </div>
       )}
@@ -214,7 +215,7 @@ export function ManualCircuitForm({
         </div>
         <div>
           <label htmlFor="man-vcc" className="block text-xs text-text-muted mb-1">
-            Supply VCC (V)
+            Supply voltage (V)
           </label>
           <input
             id="man-vcc"
@@ -228,7 +229,7 @@ export function ManualCircuitForm({
         </div>
         <div>
           <label htmlFor="man-vcc-tol" className="block text-xs text-text-muted mb-1">
-            Supply Tol (±%)
+            Supply tolerance (±%)
           </label>
           <input
             id="man-vcc-tol"
@@ -321,8 +322,7 @@ export function ManualCircuitForm({
                 placeholder="Value"
                 className="min-w-0 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text tabular-nums"
               />
-              <input
-                type="text"
+              <select
                 aria-label={`Manual component ${idx + 1} unit`}
                 value={c.unit ?? ''}
                 disabled={submitting}
@@ -333,9 +333,15 @@ export function ManualCircuitForm({
                     )
                   )
                 }
-                placeholder="Unit"
                 className="min-w-0 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
-              />
+              >
+                <option value="">Unit</option>
+                {['Ohm', 'kOhm', 'MOhm', 'uF', 'nF', 'V', 'mA', 'Hz'].map((unit) => (
+                  <option key={unit} value={unit}>
+                    {formatMeasurementUnit(unit)}
+                  </option>
+                ))}
+              </select>
               <input
                 type="number"
                 step="any"
@@ -400,7 +406,7 @@ export function ManualCircuitForm({
             onClick={() =>
               setConnections((prev) => [
                 ...prev,
-                { from_node: 'U1.pin_2', to_node: 'U1.pin_6', tag: 'STUDENT_ENTERED', notes: '' },
+                { from_node: 'NE555.pin_2', to_node: 'NE555.pin_6', tag: 'STUDENT_ENTERED', notes: '' },
               ])
             }
             className="inline-flex items-center gap-1 px-2 py-1 text-xs border border-info text-info hover:bg-info/10 rounded-sm disabled:opacity-50"
@@ -425,7 +431,7 @@ export function ManualCircuitForm({
                     p.map((x, i) => (i === idx ? { ...x, from_node: e.target.value } : x))
                   )
                 }
-                placeholder="e.g. U1.pin_1"
+                placeholder="e.g. NE555.pin_1"
                 className="bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
               />
               <input
