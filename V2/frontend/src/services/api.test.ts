@@ -305,3 +305,18 @@ test('apiClient includes guest credentials and creates an authenticated demo ses
 
   globalThis.fetch = originalFetch
 })
+
+test('apiClient maps aborted/timed-out requests to HTTP 504 TIMEOUT ApiError', async () => {
+  const { ApiError, apiClient } = await import('./api.ts')
+  globalThis.fetch = (async () => {
+    throw new DOMException('The operation was aborted.', 'AbortError')
+  }) as typeof fetch
+
+  await assert.rejects(
+    () => apiClient.getSession('sess_slow'),
+    (err: unknown) =>
+      err instanceof ApiError && err.status === 504 && err.code === 'TIMEOUT'
+  )
+
+  globalThis.fetch = originalFetch
+})

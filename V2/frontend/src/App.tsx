@@ -52,10 +52,12 @@ export function App() {
   useEffect(() => {
     const savedId = getActiveSessionId()
     if (!savedId) return
+    let cancelled = false
     setHydrating(true)
     apiClient
       .getSession(savedId)
       .then((loaded) => {
+        if (cancelled) return
         if (isPendingPerceptionSession(loaded)) {
           setPendingPerceptionSession(loaded)
           setSession(null)
@@ -67,6 +69,7 @@ export function App() {
         }
       })
       .catch((err) => {
+        if (cancelled) return
         if (err instanceof ApiError && (err.status === 404 || err.status === 410)) {
           setActiveSessionId(null)
         }
@@ -77,7 +80,12 @@ export function App() {
           )
         )
       })
-      .finally(() => setHydrating(false))
+      .finally(() => {
+        if (!cancelled) setHydrating(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const recordSummary = (s: SessionDetailResponse) => {
@@ -171,11 +179,28 @@ export function App() {
     setView(resolveViewForSession(loaded))
   }
 
-  const handleConfirmed = async (res: ConfirmSessionResponse) => {
-    const loaded = await apiClient.getSession(res.session_id)
-    setSession(loaded)
-    recordSummary(loaded)
+  const handleConfirmed = (res: ConfirmSessionResponse) => {
+    if (session) {
+      const immediate: SessionDetailResponse = {
+        ...session,
+        status: res.status,
+        workflow_step: res.workflow_step,
+        confirmed_circuit: res.circuit_model,
+        hypotheses: res.hypotheses,
+        tests: [res.first_test],
+        updated_at: new Date().toISOString(),
+      }
+      setSession(immediate)
+      recordSummary(immediate)
+    }
     setView('lab')
+    apiClient
+      .getSession(res.session_id)
+      .then((loaded) => {
+        setSession(loaded)
+        recordSummary(loaded)
+      })
+      .catch(() => undefined)
   }
 
   const handleSessionUpdated = (
@@ -209,7 +234,21 @@ export function App() {
       )}
 
       {hydrating ? (
-        <LoadingSkeleton message="Checking your circuit information..." />
+        <LoadingSkeleton
+          message="Restoring your saved session..."
+          detail="Checking with the server for your previous circuit."
+          showElapsedHint
+          action={{
+            label: 'Start a new session instead',
+            onClick: () => {
+              setActiveSessionId(null)
+              setPendingPerceptionSession(null)
+              setSession(null)
+              setHydrateError(null)
+              setHydrating(false)
+            },
+          }}
+        />
       ) : view === 'dashboard' || !session ? (
         <DashboardPage
           recentSessions={recentSessions}

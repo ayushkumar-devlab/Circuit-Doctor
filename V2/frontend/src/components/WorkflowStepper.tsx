@@ -31,9 +31,9 @@ export function WorkflowStepper({ current }: { current: WorkflowStep }) {
             <li key={step} className="flex items-center gap-1.5">
               <div
                 aria-current={isCurrent ? 'step' : undefined}
-                className={`w-full sm:w-auto px-2 py-1 sm:px-2.5 border text-xs font-medium rounded-sm transition-colors whitespace-nowrap ${
+                className={`w-full sm:w-auto px-2 py-1 sm:px-2.5 border font-display text-xs uppercase tracking-wide rounded-sm transition-colors whitespace-nowrap ${
                   isCurrent
-                    ? 'border-primary bg-primary/10 text-primary'
+                    ? 'border-primary bg-primary/15 text-primary'
                     : isDone
                     ? 'border-border bg-surface-raised text-text'
                     : 'border-border bg-surface text-text-muted'

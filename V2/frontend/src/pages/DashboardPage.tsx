@@ -502,7 +502,11 @@ export function DashboardPage({
           )}
 
           {submitting ? (
-            <LoadingSkeleton message="Reading your circuit photo..." />
+            <LoadingSkeleton
+              message="Uploading and analyzing your circuit photo..."
+              detail="Identifying visible components and wiring. AI image analysis or server startup can take a few seconds."
+              showElapsedHint
+            />
           ) : (
             <div className="flex justify-end">
               <button

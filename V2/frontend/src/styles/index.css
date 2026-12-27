@@ -5,15 +5,15 @@
 @layer base {
   html,
   body {
-    background-color: #F8FAFC;
-    color: #172033;
+    background-color: #0A0F0D;
+    color: #E6EFEA;
     font-family: Inter, system-ui, sans-serif;
     font-size: 15px;
     line-height: 1.6;
   }
 
   *:focus-visible {
-    outline: 2px solid #0369A1;
+    outline: 2px solid #38BDF8;
     outline-offset: 2px;
   }
 }

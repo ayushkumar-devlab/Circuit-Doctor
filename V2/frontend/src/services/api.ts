@@ -86,19 +86,38 @@ async function parseResponse<T>(res: Response): Promise<T> {
   return body as T
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+const DEFAULT_REQUEST_TIMEOUT_MS = 45_000
+const AI_REQUEST_TIMEOUT_MS = 65_000
+
+async function requestJson<T>(
+  path: string,
+  init?: RequestInit,
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS
+): Promise<T> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   let response: Response
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
       credentials: 'include',
+      signal: init?.signal ?? controller.signal,
     })
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError(
+        504,
+        'TIMEOUT',
+        'The request took too long to finish. If the server was waking up, please try again.'
+      )
+    }
     throw new ApiError(
       0,
       'NETWORK_ERROR',
       'Unable to reach Circuit Doc. Check your connection and try again.'
     )
+  } finally {
+    clearTimeout(timer)
   }
   return parseResponse<T>(response)
 }
@@ -119,10 +138,14 @@ export const apiClient = {
     if (params.specsJson && params.specsJson.trim()) {
       form.append('specs', params.specsJson.trim())
     }
-    return requestJson<CreateSessionResponse>('/api/sessions', {
-      method: 'POST',
-      body: form,
-    })
+    return requestJson<CreateSessionResponse>(
+      '/api/sessions',
+      {
+        method: 'POST',
+        body: form,
+      },
+      AI_REQUEST_TIMEOUT_MS
+    )
   },
 
   createDemoSession(): Promise<SessionDetailResponse> {
@@ -142,7 +165,8 @@ export const apiClient = {
       {
         method: 'POST',
         body: form,
-      }
+      },
+      AI_REQUEST_TIMEOUT_MS
     )
   },
 
@@ -156,7 +180,8 @@ export const apiClient = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-      }
+      },
+      AI_REQUEST_TIMEOUT_MS
     )
   },
 

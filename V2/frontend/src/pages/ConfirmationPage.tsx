@@ -573,7 +573,15 @@ export function ConfirmationPage({
       )}
 
       {submitting ? (
-        <LoadingSkeleton message="Preparing your circuit checks..." />
+        <LoadingSkeleton
+          message="Saving confirmed circuit and preparing checks..."
+          detail={
+            isManualMode || isDemo
+              ? 'Generating deterministic checks from your confirmed circuit.'
+              : 'Generating initial hypotheses and your first circuit check.'
+          }
+          showElapsedHint
+        />
       ) : (
         <div className="flex flex-wrap justify-end gap-3">
           {savedConfirmedOnServer ? (

@@ -326,7 +326,11 @@ export function DiagnosticWorkspacePage({
           {session.status !== 'Resolved' && (
             <ChamferPanel label="ENTER YOUR READING">
               {submitting ? (
-                <LoadingSkeleton message="Saving your reading..." />
+                <LoadingSkeleton
+                  message="Saving your reading..."
+                  detail="Comparing your measurement against the reference values."
+                  showElapsedHint
+                />
               ) : (
                 <MeasurementForm
                   activeTests={activeTests}
