@@ -341,6 +341,31 @@ class TestPostgresPersistence(unittest.TestCase):
                 diagnostic_service=_StubDiag(),
             )
 
+        import os
+        import tempfile
+        from app.services.knowledge_store import SqliteKnowledgeStore
+        from app.services.rag_service import RAGService
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sqlite_rag = RAGService(
+                settings=self._prod_pg_settings(),
+                store=SqliteKnowledgeStore(
+                    db_path=os.path.join(tmp, "bad_prod.db"),
+                    expected_dimensions=8,
+                ),
+                usage_tracker=pg_usage,
+            )
+            with self.assertRaisesRegex(ValueError, "PostgreSQL-backed knowledge store"):
+                create_app(
+                    settings=self._prod_pg_settings(),
+                    store=pg_store,
+                    usage_tracker=pg_usage,
+                    rate_limiter=pg_limiter,
+                    rag_service=sqlite_rag,
+                    gemini_service=_StubPerc(),
+                    diagnostic_service=_StubDiag(),
+                )
+
         # IAP_AUTH_REQUIRED=true still requires Firestore
         with self.assertRaisesRegex(ValueError, "IAP_AUTH_REQUIRED=true requires SESSION_STORE='firestore'"):
             create_app(

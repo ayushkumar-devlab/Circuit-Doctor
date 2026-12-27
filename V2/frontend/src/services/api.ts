@@ -1,4 +1,6 @@
 import type {
+  AgentAskRequest,
+  AgentAskResponse,
   ApiErrorPayload,
   ConfirmSessionRequest,
   ConfirmSessionResponse,
@@ -222,6 +224,19 @@ export const apiClient = {
   getReport(sessionId: string): Promise<SessionReportResponse> {
     return requestJson<SessionReportResponse>(
       `/api/sessions/${encodeURIComponent(sessionId)}/report`
+    )
+  },
+
+  askAgent(sessionId: string, question: string): Promise<AgentAskResponse> {
+    const payload: AgentAskRequest = { question }
+    return requestJson<AgentAskResponse>(
+      `/api/v2/sessions/${encodeURIComponent(sessionId)}/agent/ask`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      AI_REQUEST_TIMEOUT_MS
     )
   },
 }

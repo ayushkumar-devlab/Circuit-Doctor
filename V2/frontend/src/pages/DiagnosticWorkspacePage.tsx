@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { FileText, RefreshCw } from 'lucide-react'
+import { AgentAssistantPanel } from '../components/AgentAssistantPanel'
 import { ChamferPanel } from '../components/ChamferPanel'
 import {
   ClaimTagBadge,
@@ -395,6 +396,11 @@ export function DiagnosticWorkspacePage({
               </ul>
             )}
           </details>
+
+          <AgentAssistantPanel
+            sessionId={session.session_id}
+            missingInformation={session.missing_information}
+          />
         </div>
 
         {/* Right Column: Hypothesis Ledger & Session Status (order-3) */}

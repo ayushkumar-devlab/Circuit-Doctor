@@ -7,3 +7,4 @@ google-genai==3.6.1
 groq>=1.7.0
 google-cloud-firestore>=2.16.0
 psycopg[binary]>=3.2.0
+pypdf>=5.0.0

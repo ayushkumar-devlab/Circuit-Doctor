@@ -1,9 +1,10 @@
 from datetime import datetime
 from typing import Optional, Union
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.circuit import CircuitConnection, CircuitModel, ComponentSpec
 from app.models.hypothesis import Hypothesis
+from app.models.knowledge import AgentToolCallRecord, Citation
 from app.models.observation import ComparisonVerdict, MeasurementUnit
 from app.models.session import (
     DiagnosticLogEntry,
@@ -127,6 +128,35 @@ class SessionDetailResponse(BaseModel):
     diagnostic_mode: str = "ai"
     circuit_source: str = "ai_perceived"
     software_analysis: Optional[SoftwareAnalysisResult] = None
+
+
+class AgentAskRequest(BaseModel):
+    """Request for POST /api/v2/sessions/{session_id}/agent/ask."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(..., min_length=1, max_length=1000)
+
+    @field_validator("question")
+    @classmethod
+    def _validate_question_non_blank(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise ValueError("Question cannot be blank.")
+        return clean
+
+
+class AgentAskResponse(BaseModel):
+    """Response for POST /api/v2/sessions/{session_id}/agent/ask."""
+
+    session_id: str
+    answer: str
+    citations: list[Citation] = Field(default_factory=list)
+    tool_calls: list[AgentToolCallRecord] = Field(default_factory=list)
+    round_trips: int = Field(default=0, ge=0)
+    needs_clarification: bool = False
+    fallback_used: bool = False
+    unavailable_reason: Optional[str] = None
     software_analysis: Optional[SoftwareAnalysisResult] = None
     created_at: datetime
     updated_at: datetime
@@ -170,3 +200,32 @@ class SessionReportResponse(BaseModel):
     diagnostic_mode: str = "ai"
     circuit_source: str = "ai_perceived"
     software_analysis: Optional[SoftwareAnalysisResult] = None
+
+
+class AgentAskRequest(BaseModel):
+    """Request for POST /api/v2/sessions/{session_id}/agent/ask."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(..., min_length=1, max_length=1000)
+
+    @field_validator("question")
+    @classmethod
+    def _validate_question_non_blank(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise ValueError("Question cannot be blank.")
+        return clean
+
+
+class AgentAskResponse(BaseModel):
+    """Response for POST /api/v2/sessions/{session_id}/agent/ask."""
+
+    session_id: str
+    answer: str
+    citations: list[Citation] = Field(default_factory=list)
+    tool_calls: list[AgentToolCallRecord] = Field(default_factory=list)
+    round_trips: int = Field(default=0, ge=0)
+    needs_clarification: bool = False
+    fallback_used: bool = False
+    unavailable_reason: Optional[str] = None

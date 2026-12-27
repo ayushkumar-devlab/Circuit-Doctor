@@ -37,6 +37,11 @@ class Settings:
     gemini_model_id: str = DEFAULT_GEMINI_MODEL
     gemini_max_output_tokens: int = 2048
     gemini_timeout_seconds: float = 30.0
+    gemini_embedding_model: str = "gemini-embedding-001"
+    gemini_embedding_dimensions: int = 3072
+    rag_knowledge_db_path: str = str(
+        Path(__file__).resolve().parent.parent.parent / "data" / "circuit_doc_knowledge.db"
+    )
     groq_api_key: Optional[str] = None
     groq_model_id: str = DEFAULT_GROQ_MODEL
     max_ai_requests_per_session: int = 5
@@ -94,6 +99,20 @@ def get_settings() -> Settings:
             or "2048"
         ),
         gemini_timeout_seconds=float(os.getenv("GEMINI_TIMEOUT_SECONDS", "30.0")),
+        gemini_embedding_model=(
+            os.getenv("GEMINI_EMBEDDING_MODEL") or "gemini-embedding-001"
+        ),
+        gemini_embedding_dimensions=max(
+            1, int(os.getenv("GEMINI_EMBEDDING_DIMENSIONS", "3072"))
+        ),
+        rag_knowledge_db_path=os.getenv(
+            "RAG_KNOWLEDGE_DB_PATH",
+            str(
+                Path(__file__).resolve().parent.parent.parent
+                / "data"
+                / "circuit_doc_knowledge.db"
+            ),
+        ),
         groq_api_key=os.getenv("GROQ_API_KEY") or None,
         groq_model_id=os.getenv("GROQ_MODEL_ID") or DEFAULT_GROQ_MODEL,
         max_ai_requests_per_session=int(os.getenv("MAX_AI_REQUESTS_PER_SESSION", "5")),

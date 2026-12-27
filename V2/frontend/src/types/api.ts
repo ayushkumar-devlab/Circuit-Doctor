@@ -268,3 +268,39 @@ export interface RecentSessionSummary {
   status: SessionStatus
   updated_at: string
 }
+
+export type KnowledgeSourceType = 'pdf' | 'structured_reference'
+
+export interface AgentCitation {
+  source_type: KnowledgeSourceType
+  doc_id: string
+  title: string
+  manufacturer?: string | null
+  document_number?: string | null
+  revision?: string | null
+  page_number?: number | null
+  section?: string | null
+  label: string
+}
+
+export interface AgentToolCallRecord {
+  tool_name: string
+  arguments: Record<string, unknown>
+  succeeded: boolean
+  error?: string | null
+}
+
+export interface AgentAskRequest {
+  question: string
+}
+
+export interface AgentAskResponse {
+  session_id: string
+  answer: string
+  citations: AgentCitation[]
+  tool_calls: AgentToolCallRecord[]
+  round_trips: number
+  needs_clarification: boolean
+  fallback_used: boolean
+  unavailable_reason?: string | null
+}

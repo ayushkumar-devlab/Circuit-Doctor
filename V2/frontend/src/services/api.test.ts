@@ -320,3 +320,70 @@ test('apiClient maps aborted/timed-out requests to HTTP 504 TIMEOUT ApiError', a
 
   globalThis.fetch = originalFetch
 })
+
+test('apiClient.askAgent posts question with credentials and parses citations/fallback', async () => {
+  const { ApiError, apiClient } = await import('./api.ts')
+  let requestUrl = ''
+  let requestInit: RequestInit | undefined
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestUrl = String(input)
+    requestInit = init
+    return new Response(
+      JSON.stringify({
+        session_id: 'sess_agent_1',
+        answer: 'Pin 4 is tied to VCC so RESET stays inactive.',
+        citations: [
+          {
+            source_type: 'structured_reference',
+            doc_id: 'ne555_slfs022k_ref',
+            title: 'NE555 Precision Timers Datasheet',
+            manufacturer: 'Texas Instruments',
+            document_number: 'SLFS022K',
+            revision: 'SLFS022K',
+            page_number: null,
+            section: 'Pin 4 (RESET)',
+            label: 'TI SLFS022K — Pin 4 (RESET)',
+          },
+        ],
+        tool_calls: [
+          {
+            tool_name: 'check_pin_connections',
+            arguments: { session_id: 'sess_agent_1' },
+            succeeded: true,
+            error: null,
+          },
+        ],
+        round_trips: 2,
+        needs_clarification: false,
+        fallback_used: false,
+        unavailable_reason: null,
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    )
+  }) as typeof fetch
+
+  const res = await apiClient.askAgent('sess_agent_1', 'Why is Pin 4 connected to VCC?')
+  assert.ok(requestUrl.endsWith('/api/v2/sessions/sess_agent_1/agent/ask'))
+  assert.equal(requestInit?.method, 'POST')
+  assert.equal(requestInit?.credentials, 'include')
+  assert.equal(requestInit?.body, JSON.stringify({ question: 'Why is Pin 4 connected to VCC?' }))
+  assert.equal(res.session_id, 'sess_agent_1')
+  assert.equal(res.citations.length, 1)
+  assert.equal(res.citations[0].page_number, null)
+  assert.equal(res.fallback_used, false)
+
+  // Rate limit HTTP 429
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({ error: 'HTTP_429', detail: 'Too many requests.' }),
+      { status: 429, headers: { 'content-type': 'application/json' } }
+    )) as typeof fetch
+
+  await assert.rejects(
+    () => apiClient.askAgent('sess_agent_1', 'Another question'),
+    (err: unknown) => err instanceof ApiError && err.status === 429
+  )
+
+  globalThis.fetch = originalFetch
+})

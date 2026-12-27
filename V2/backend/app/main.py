@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
 
@@ -13,6 +14,7 @@ from app.core.config import (
     is_production_environment,
 )
 from app.models.api import ErrorResponse, HealthResponse
+from app.routes.agent import router as agent_router
 from app.routes.sessions import router as sessions_router
 from app.services.ai_usage import (
     FirestoreDailyUsageTracker,
@@ -20,11 +22,14 @@ from app.services.ai_usage import (
     UsageTracker,
     create_usage_tracker,
 )
+from app.services.circuit_agent import CircuitDiagnosisAgent
 from app.services.diagnostic_service import DiagnosticService
 from app.services.gemini_service import GeminiService
 from app.services.groq_service import GroqService
 from app.services.guest_auth import GuestAuthenticator
 from app.services.iap_auth import IAPAuthenticator
+from app.services.knowledge_store import PostgresKnowledgeStore, create_knowledge_store
+from app.services.rag_service import RAGService
 from app.services.rate_limit import (
     FirestoreRateLimiter,
     PostgresRateLimiter,
@@ -50,6 +55,8 @@ def create_app(
     guest_authenticator: Optional[GuestAuthenticator] = None,
     rate_limiter: Optional[RateLimiter] = None,
     usage_tracker: Optional[UsageTracker] = None,
+    rag_service: Optional[RAGService] = None,
+    circuit_agent: Optional[CircuitDiagnosisAgent] = None,
 ) -> FastAPI:
     """Create and configure the Circuit Doc FastAPI application."""
     cfg = settings or get_settings()
@@ -104,6 +111,29 @@ def create_app(
     resolved_diag = diagnostic_service or DiagnosticService(
         settings=cfg, usage_tracker=resolved_usage_tracker
     )
+    resolved_rag = rag_service or RAGService(
+        settings=cfg,
+        store=create_knowledge_store(cfg, store=resolved_store),
+        usage_tracker=resolved_usage_tracker,
+    )
+    if production and cfg.session_store == "postgres":
+        if not isinstance(getattr(resolved_rag, "store", None), PostgresKnowledgeStore):
+            raise ValueError("Production requires a PostgreSQL-backed knowledge store.")
+    resolved_agent = circuit_agent or CircuitDiagnosisAgent(
+        settings=cfg,
+        session_store=resolved_store,
+        rag_service=resolved_rag,
+        usage_tracker=resolved_usage_tracker,
+        rate_limiter=resolved_rate_limiter,
+    )
+
+    @asynccontextmanager
+    async def lifespan(app_instance: FastAPI):
+        if production:
+            app_instance.state.knowledge_init_status = (
+                resolved_rag.ensure_ne555_reference_pack_initialized()
+            )
+        yield
 
     app = FastAPI(
         title="Circuit Doc API",
@@ -111,6 +141,7 @@ def create_app(
         docs_url="/docs" if cfg.enable_api_docs else None,
         redoc_url="/redoc" if cfg.enable_api_docs else None,
         openapi_url="/openapi.json" if cfg.enable_api_docs else None,
+        lifespan=lifespan,
     )
 
     app.state.settings = cfg
@@ -119,6 +150,9 @@ def create_app(
     app.state.iap_authenticator = iap_authenticator or IAPAuthenticator(cfg)
     app.state.guest_authenticator = resolved_guest_auth
     app.state.rate_limiter = resolved_rate_limiter
+    app.state.rag_service = resolved_rag
+    app.state.knowledge_init_status = resolved_rag.get_readiness_status()
+    app.state.circuit_agent = resolved_agent
     app.state.session_service = SessionService(
         settings=cfg,
         store=resolved_store,
@@ -200,6 +234,7 @@ def create_app(
         )
 
     app.include_router(sessions_router)
+    app.include_router(agent_router)
 
     if cfg.static_dir:
         static_root = Path(cfg.static_dir).resolve()
