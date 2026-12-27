@@ -29,14 +29,14 @@ export function LabLayout({
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-semibold tracking-tight text-text">
-                  Circuit Doctor
+                  Circuit Doc
                 </span>
                 <span className="font-display text-xs text-primary uppercase">
                   V2
                 </span>
               </div>
               <p className="text-xs text-text-muted">
-                Understand what your circuit is doing, one check at a time.
+                Don&apos;t just complete the experiment. Understand why it works.
               </p>
             </div>
           </div>

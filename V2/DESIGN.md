@@ -23,7 +23,7 @@ rounded: { none: "0px", sm: "2px", md: "4px" }
 spacing: { base: "4px", scale: [4, 8, 12, 16, 24, 32, 48] }
 ---
 
-# Circuit Doctor V2: Design System
+# Circuit Doc V2: Design System
 
 ## 1. Visual theme and atmosphere
 

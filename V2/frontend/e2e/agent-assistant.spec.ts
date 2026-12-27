@@ -21,13 +21,13 @@ async function openDemoWorkspace(page: Page): Promise<string> {
   return sessionId as string
 }
 
-test('Ask Circuit Doctor handles suggested questions, citations, clarification, fallback, errors, and responsive layouts', async ({
+test('Ask Circuit Doc handles suggested questions, citations, clarification, fallback, errors, and responsive layouts', async ({
   page,
 }) => {
   const sessionId = await openDemoWorkspace(page)
 
   // 1. Assistant renders below primary workflow
-  await expect(page.getByRole('heading', { name: 'ASK CIRCUIT DOCTOR' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'ASK CIRCUIT DOC' })).toBeVisible()
   await expect(
     page.getByText('Understand your circuit, measurements and next steps.')
   ).toBeVisible()
@@ -203,7 +203,7 @@ test('Ask Circuit Doctor handles suggested questions, citations, clarification, 
   ).toBeVisible()
   await page.getByRole('button', { name: 'Confirm example and start checks' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Start example checks' }).click()
-  await expect(page.getByRole('heading', { name: 'ASK CIRCUIT DOCTOR' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'ASK CIRCUIT DOC' })).toBeVisible()
   await expect(
     page.getByText('Deterministic check: NE555 astable pin connections are valid.')
   ).toHaveCount(0)

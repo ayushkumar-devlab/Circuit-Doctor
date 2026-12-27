@@ -122,7 +122,7 @@ export function AgentAssistantPanel({
     : []
 
   return (
-    <ChamferPanel label="ASK CIRCUIT DOCTOR">
+    <ChamferPanel label="ASK CIRCUIT DOC">
       <div className="space-y-4">
         <p className="text-xs text-text-muted">
           Understand your circuit, measurements and next steps.
@@ -146,7 +146,7 @@ export function AgentAssistantPanel({
         {/* Question input */}
         <div className="space-y-2">
           <label htmlFor="agent-question-input" className="sr-only">
-            Ask Circuit Doctor a question
+            Ask Circuit Doc a question
           </label>
           <textarea
             id="agent-question-input"

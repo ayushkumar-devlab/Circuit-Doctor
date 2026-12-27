@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 MAX_TOOL_CALLS_PER_QUESTION = 4
 MAX_MODEL_ROUND_TRIPS = 2
 
-_AGENT_SYSTEM_INSTRUCTION = """You are Circuit Doctor, a controlled electronics diagnostic assistant for engineering students.
+_AGENT_SYSTEM_INSTRUCTION = """You are Circuit Doc, a controlled electronics diagnostic assistant for engineering students.
 
 RULES:
 1. Only use facts returned by your tools or present in the current circuit summary.

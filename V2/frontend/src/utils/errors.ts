@@ -85,7 +85,7 @@ export function formatApiErrorMessage(err: unknown, fallback: string): string {
   if (err.status === 0) {
     return sanitizeErrorText(
       err.message,
-      'Unable to reach Circuit Doctor. Check your internet connection and try again.'
+      'Unable to reach Circuit Doc. Check your internet connection and try again.'
     )
   }
 
