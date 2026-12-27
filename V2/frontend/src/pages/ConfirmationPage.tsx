@@ -16,7 +16,7 @@ import type {
   SessionDetailResponse,
 } from '../types/api'
 import { formatApiErrorMessage } from '../utils/errors'
-import { formatMeasurementUnit, formatStudentText } from '../utils/formatters'
+import { formatMeasurementUnit, formatStudentText, isNe555Circuit } from '../utils/formatters'
 import { normalizeNE555ComponentNames } from '../utils/templates'
 
 interface ConfirmationPageProps {
@@ -69,13 +69,13 @@ export function ConfirmationPage({
       components: [
         ...prev.components,
         {
-          name: `COMP_${prev.components.length + 1}`,
-          kind: 'resistor',
+          name: '',
+          kind: '',
           value: null,
-          unit: 'Ohm',
+          unit: null,
           tolerance_pct: null,
           confidence: 1.0,
-          tag: 'OBSERVED',
+          tag: 'STUDENT_ENTERED',
         },
       ],
     }))
@@ -105,9 +105,9 @@ export function ConfirmationPage({
       connections: [
         ...prev.connections,
         {
-          from_node: 'NE555.pin_1',
-          to_node: 'GND.neg',
-          tag: 'OBSERVED',
+          from_node: '',
+          to_node: '',
+          tag: 'STUDENT_ENTERED',
           notes: '',
         },
       ],
@@ -126,7 +126,23 @@ export function ConfirmationPage({
     const trimmedVariant = model.variant.trim()
     const trimmedTopology = model.topology.trim()
     if (!trimmedTopology || !trimmedVariant) {
-      setError('Topology and timer IC are required before confirming.')
+      setError('Enter the circuit type and main chip or part before continuing. If you cannot identify the chip, enter “Unknown” rather than guessing.')
+      return
+    }
+    if (model.components.some((component) => !component.name.trim() || !component.kind.trim())) {
+      setError('Enter a name and type for each part, or remove any blank part row.')
+      return
+    }
+    if (model.connections.some((connection) => !connection.from_node.trim() || !connection.to_node.trim())) {
+      setError('For each wire you add, enter both ends. Remove any blank wire row.')
+      return
+    }
+    if (model.vcc_volts != null && (!Number.isFinite(model.vcc_volts) || model.vcc_volts < 0.1 || model.vcc_volts > 50)) {
+      setError('Power supply voltage must be between 0.1 and 50 V, or leave it blank if unknown.')
+      return
+    }
+    if (model.vcc_tolerance_pct != null && (!Number.isFinite(model.vcc_tolerance_pct) || model.vcc_tolerance_pct < 0 || model.vcc_tolerance_pct > 99)) {
+      setError('Power supply tolerance must be between 0 and 99%.')
       return
     }
     submitLockRef.current = true
@@ -154,7 +170,7 @@ export function ConfirmationPage({
       ) {
         setSavedConfirmedOnServer(true)
       }
-      setError(formatApiErrorMessage(err, 'Failed to confirm circuit model.'))
+      setError(formatApiErrorMessage(err, 'Could not save these circuit details. Please try again.'))
     } finally {
       submitLockRef.current = false
       setSubmitting(false)
@@ -188,13 +204,10 @@ export function ConfirmationPage({
           />
           <div className="text-sm space-y-1">
             <p className="font-semibold text-warning">
-              Confirmed Circuit Saved — Retry Initial Diagnosis
+              Circuit details saved — retry the checks
             </p>
             <p className="text-text-muted">
-              Your confirmed circuit model is saved under session{' '}
-              <span className="font-mono text-text">{session.session_id}</span>.
-              Retry initial diagnosis below to generate hypotheses and the first
-              test without re-entering your circuit.
+              Your circuit details are saved. Retry to create the first check without entering the information again.
             </p>
           </div>
         </div>
@@ -207,24 +220,24 @@ export function ConfirmationPage({
           <div className="text-sm">
             <h2 className="font-semibold text-warning">
               {isDemo
-                ? 'Prepared NE555 Demo — Review and Confirm'
+                ? 'Review the NE555 example circuit'
                 : isManualSource
-                ? 'Student-Entered Circuit — Confirmation Required'
-                : 'Confirmation Required — Circuit Not Yet Verified'}
+                ? 'Check the circuit details you entered'
+                : 'Please check the circuit details'}
             </h2>
             <p className="text-text-muted mt-0.5">
               {isDemo
                 ? 'Review the prepared 5 V circuit, component values, and all 12 connections. The timing values below are calculated examples, not measurements from physical hardware.'
                 : isManualSource
-                ? 'Review the components, tolerances, and connections you entered. Correct anything that does not match your circuit before starting the diagnosis.'
-                : 'Review the detected components, values, and connections below. Correct any missing or misread details before starting the diagnosis.'}
+                ? 'Review the parts, values, and connections you entered. Correct anything that does not match your circuit before starting the checks.'
+                : 'Check the parts, values, and connections found in the photo. Correct anything that is missing or does not match your circuit before continuing.'}
             </p>
           </div>
         </div>
       )}
 
       {circuitImageUrl && (
-        <ChamferPanel label="UPLOADED CIRCUIT IMAGE">
+        <ChamferPanel label="YOUR CIRCUIT PHOTO">
           <img
             src={circuitImageUrl}
             alt="Uploaded circuit for confirmation"
@@ -234,14 +247,14 @@ export function ConfirmationPage({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <ChamferPanel label="DETECTED TOPOLOGY & SUPPLY" accentBorder="warning">
+        <ChamferPanel label="CIRCUIT TYPE AND POWER" accentBorder="warning">
           <div className="space-y-4">
             <div>
               <label
                 htmlFor="conf-topology"
                 className="block text-xs text-text-muted mb-1"
               >
-                Topology
+                Circuit type
               </label>
               <input
                 id="conf-topology"
@@ -251,8 +264,11 @@ export function ConfirmationPage({
                 onChange={(e) =>
                   setModel((p) => ({ ...p, topology: e.target.value }))
                 }
+                placeholder="e.g. repeating timer"
+                aria-describedby="conf-topology-help"
                 className="w-full bg-surface-raised border border-border rounded-sm px-3 py-1.5 text-sm text-text"
               />
+              <p id="conf-topology-help" className="mt-1 text-xs text-text-muted">The circuit’s general purpose or arrangement, if known.</p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -261,7 +277,7 @@ export function ConfirmationPage({
                   htmlFor="conf-variant"
                   className="block text-xs text-text-muted mb-1"
                 >
-                  Timer IC
+                  Main chip or part
                 </label>
                 <input
                   id="conf-variant"
@@ -271,8 +287,11 @@ export function ConfirmationPage({
                   onChange={(e) =>
                     setModel((p) => ({ ...p, variant: e.target.value }))
                   }
+                  placeholder="e.g. NE555"
+                  aria-describedby="conf-variant-help"
                   className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-sm text-text"
                 />
+                <p id="conf-variant-help" className="mt-1 text-xs text-text-muted">Usually printed on the largest chip. Enter “Unknown” if unreadable.</p>
               </div>
 
               <div>
@@ -280,7 +299,7 @@ export function ConfirmationPage({
                   htmlFor="conf-vcc"
                   className="block text-xs text-text-muted mb-1"
                 >
-                  Supply voltage (V)
+                  Power supply voltage (V)
                 </label>
                 <input
                   id="conf-vcc"
@@ -297,8 +316,10 @@ export function ConfirmationPage({
                     }))
                   }
                   placeholder="e.g. 9.0"
+                  aria-describedby="conf-vcc-help"
                   className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-sm text-text tabular-nums"
                 />
+                <p id="conf-vcc-help" className="mt-1 text-xs text-text-muted">Use the value printed on the power source; do not guess.</p>
               </div>
 
               <div>
@@ -306,7 +327,7 @@ export function ConfirmationPage({
                   htmlFor="conf-vcc-tol"
                   className="block text-xs text-text-muted mb-1"
                 >
-                  Supply tolerance (±%)
+                  Power supply tolerance (optional, ±%)
                 </label>
                 <input
                   id="conf-vcc-tol"
@@ -345,7 +366,7 @@ export function ConfirmationPage({
                 </div>
                 <ul className="list-disc list-inside text-xs text-text space-y-0.5">
                   {model.missing_info.map((m, idx) => (
-                    <li key={idx}>{formatStudentText(m)}</li>
+                    <li key={idx}>{formatStudentText(m, { isNe555: isNe555Circuit(model) })}</li>
                   ))}
                 </ul>
               </div>
@@ -354,7 +375,7 @@ export function ConfirmationPage({
         </ChamferPanel>
 
         <ChamferPanel
-          label="PIN CONNECTIONS"
+          label="CHECK THE WIRING"
           rightSlot={
             <button
               type="button"
@@ -363,14 +384,15 @@ export function ConfirmationPage({
               className="inline-flex items-center gap-1 px-2 py-1 text-xs border border-info text-info hover:bg-info/10 rounded-sm disabled:opacity-50"
             >
               <Plus className="w-3 h-3" aria-hidden="true" />
-              Add Connection
+              Add connection
             </button>
           }
         >
+          <p className="mb-3 text-xs text-text-muted">
+            Check each wire against your circuit. Endpoints use labels like <span className="font-mono">NE555.pin_8</span> for chip pin 8 and <span className="font-mono">VCC</span> for the positive power rail. Leave a connection uncertain if you cannot verify it.
+          </p>
           {model.connections.length === 0 ? (
-            <p className="text-sm text-text-muted">
-              No connections were extracted from the photograph.
-            </p>
+            <p className="text-sm text-text-muted">No wires were identified in the photo. Add only connections you can confirm.</p>
           ) : (
             <ul className="space-y-2 max-h-80 overflow-y-auto pr-1">
               {model.connections.map((conn, idx) => (
@@ -388,7 +410,8 @@ export function ConfirmationPage({
                         onChange={(e) =>
                           updateConnection(idx, { from_node: e.target.value })
                         }
-                        className="w-28 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
+                        placeholder="From (e.g. NE555.pin_8)"
+                        className="min-w-0 flex-1 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
                       />
                       <span className="font-mono text-xs text-text-muted">→</span>
                       <input
@@ -399,7 +422,8 @@ export function ConfirmationPage({
                         onChange={(e) =>
                           updateConnection(idx, { to_node: e.target.value })
                         }
-                        className="w-28 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
+                        placeholder="To (e.g. VCC)"
+                        className="min-w-0 flex-1 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
                       />
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -420,7 +444,7 @@ export function ConfirmationPage({
                     aria-label={`Connection ${idx + 1} notes`}
                     value={conn.notes || ''}
                     disabled={inputsLocked}
-                    placeholder="Connection notes..."
+                    placeholder="Optional note, e.g. wire color"
                     onChange={(e) =>
                       updateConnection(idx, { notes: e.target.value || null })
                     }
@@ -487,7 +511,7 @@ export function ConfirmationPage({
       )}
 
       <ChamferPanel
-        label="DETECTED COMPONENTS"
+        label="PARTS FOUND IN THE PHOTO"
         rightSlot={
           <button
             type="button"
@@ -496,131 +520,45 @@ export function ConfirmationPage({
             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs border border-info text-info hover:bg-info/10 rounded-sm disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            Add Component
+            Add part
           </button>
         }
       >
         {model.components.length === 0 ? (
-          <p className="text-sm text-text-muted">
-            No components detected. Add components manually before confirming.
-          </p>
+          <p className="text-sm text-text-muted">No parts were found in the photo. Add only parts you can identify.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-border text-xs text-text-muted">
-                  <th className="py-2 pr-2">Name</th>
-                  <th className="py-2 pr-2">Kind</th>
-                  <th className="py-2 pr-2">Value</th>
-                  <th className="py-2 pr-2">Unit</th>
-                  <th className="py-2 pr-2">Tol (%)</th>
-                  <th className="py-2 pr-2">Confidence</th>
-                  <th className="py-2 pr-2">Tag</th>
-                  <th className="py-2 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {model.components.map((comp, idx) => (
-                  <tr key={idx}>
-                    <td className="py-2 pr-2">
-                      <input
-                        type="text"
-                        aria-label={`Component ${idx + 1} name`}
-                        value={comp.name}
-                        disabled={inputsLocked}
-                        onChange={(e) =>
-                          updateComponent(idx, { name: e.target.value })
-                        }
-                        className="w-24 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
-                      />
-                    </td>
-                    <td className="py-2 pr-2">
-                      <input
-                        type="text"
-                        aria-label={`Component ${idx + 1} kind`}
-                        value={comp.kind}
-                        disabled={inputsLocked}
-                        onChange={(e) =>
-                          updateComponent(idx, { kind: e.target.value })
-                        }
-                        className="w-24 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
-                      />
-                    </td>
-                    <td className="py-2 pr-2">
-                      <input
-                        type="number"
-                        step="any"
-                        aria-label={`Component ${idx + 1} value`}
-                        value={comp.value ?? ''}
-                        disabled={inputsLocked}
-                        onChange={(e) =>
-                          updateComponent(idx, {
-                            value: e.target.value ? Number(e.target.value) : null,
-                          })
-                        }
-                        className="w-20 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text tabular-nums"
-                      />
-                    </td>
-                    <td className="py-2 pr-2">
-                              <select
-                        aria-label={`Component ${idx + 1} unit`}
-                        value={comp.unit ?? ''}
-                        disabled={inputsLocked}
-                        onChange={(e) =>
-                          updateComponent(idx, {
-                            unit: e.target.value || null,
-                          })
-                        }
-                        className="w-20 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
-                              >
-                                <option value="">—</option>
-                                {['Ohm', 'kOhm', 'MOhm', 'uF', 'nF', 'V', 'mA', 'Hz'].map((unit) => (
-                                  <option key={unit} value={unit}>
-                                    {formatMeasurementUnit(unit)}
-                                  </option>
-                                ))}
-                              </select>
-                    </td>
-                    <td className="py-2 pr-2">
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        max="100"
-                        aria-label={`Component ${idx + 1} tolerance`}
-                        value={comp.tolerance_pct ?? ''}
-                        disabled={inputsLocked}
-                        onChange={(e) =>
-                          updateComponent(idx, {
-                            tolerance_pct: e.target.value
-                              ? Number(e.target.value)
-                              : null,
-                          })
-                        }
-                        className="w-16 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text tabular-nums"
-                      />
-                    </td>
-                    <td className="py-2 pr-2 font-mono text-xs text-text-muted tabular-nums">
-                      {(comp.confidence * 100).toFixed(0)}%
-                    </td>
-                    <td className="py-2 pr-2">
-                      <ClaimTagBadge tag={comp.tag} />
-                    </td>
-                    <td className="py-2 text-right">
-                      <button
-                        type="button"
-                        disabled={inputsLocked}
-                        aria-label={`Remove ${comp.name}`}
-                        onClick={() => removeComponent(idx)}
-                        className="p-1 text-danger hover:bg-danger/10 rounded-sm disabled:opacity-50"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="space-y-3">
+            {model.components.map((comp, idx) => (
+              <article key={idx} className="rounded-md border border-border bg-surface p-3">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <ClaimTagBadge tag={comp.tag} />
+                  <span className="text-xs text-text-muted">Photo match confidence: {(comp.confidence * 100).toFixed(0)}%</span>
+                  <button type="button" disabled={inputsLocked} aria-label={`Remove ${comp.name || `part ${idx + 1}`}`} onClick={() => removeComponent(idx)} className="p-1 text-danger hover:bg-danger/10 rounded-sm disabled:opacity-50">
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                  <label className="text-xs text-text-muted">Name (e.g. R1)
+                    <input type="text" aria-label={`Component ${idx + 1} name`} value={comp.name} disabled={inputsLocked} onChange={(e) => updateComponent(idx, { name: e.target.value })} placeholder="R1" className="mt-1 w-full bg-surface-raised border border-border rounded-sm px-2 py-1.5 font-mono text-sm text-text" />
+                  </label>
+                  <label className="text-xs text-text-muted">Part type
+                    <input type="text" aria-label={`Component ${idx + 1} kind`} value={comp.kind} disabled={inputsLocked} onChange={(e) => updateComponent(idx, { kind: e.target.value })} placeholder="e.g. resistor" className="mt-1 w-full bg-surface-raised border border-border rounded-sm px-2 py-1.5 text-sm text-text" />
+                  </label>
+                  <label className="text-xs text-text-muted">Value
+                    <input type="number" step="any" aria-label={`Component ${idx + 1} value`} value={comp.value ?? ''} disabled={inputsLocked} onChange={(e) => updateComponent(idx, { value: e.target.value ? Number(e.target.value) : null })} placeholder="e.g. 10" className="mt-1 w-full bg-surface-raised border border-border rounded-sm px-2 py-1.5 font-mono text-sm text-text tabular-nums" />
+                  </label>
+                  <label className="text-xs text-text-muted">Unit
+                    <select aria-label={`Component ${idx + 1} unit`} value={comp.unit ?? ''} disabled={inputsLocked} onChange={(e) => updateComponent(idx, { unit: e.target.value || null })} className="mt-1 w-full bg-surface-raised border border-border rounded-sm px-2 py-1.5 font-mono text-sm text-text">
+                      <option value="">Choose unit</option>
+                      {['Ohm', 'kOhm', 'MOhm', 'uF', 'nF', 'V', 'mA', 'Hz'].map((unit) => <option key={unit} value={unit}>{formatMeasurementUnit(unit)}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs text-text-muted">Tolerance (optional, ±%)
+                    <input type="number" step="any" min="0" max="100" aria-label={`Component ${idx + 1} tolerance`} value={comp.tolerance_pct ?? ''} disabled={inputsLocked} onChange={(e) => updateComponent(idx, { tolerance_pct: e.target.value ? Number(e.target.value) : null })} placeholder="e.g. 5" className="mt-1 w-full bg-surface-raised border border-border rounded-sm px-2 py-1.5 font-mono text-sm text-text tabular-nums" />
+                  </label>
+                </div>
+              </article>
+            ))}
           </div>
         )}
       </ChamferPanel>
@@ -635,7 +573,7 @@ export function ConfirmationPage({
       )}
 
       {submitting ? (
-        <LoadingSkeleton message="Analysing evidence..." />
+        <LoadingSkeleton message="Preparing your circuit checks..." />
       ) : (
         <div className="flex flex-wrap justify-end gap-3">
           {savedConfirmedOnServer ? (
@@ -657,7 +595,7 @@ export function ConfirmationPage({
                 className="chamfer inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-bg font-semibold text-sm hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <RefreshCw className="w-4 h-4" aria-hidden="true" />
-                Retry Initial Diagnosis
+                Retry creating the first check
               </button>
             </>
           ) : isManualMode ? (
@@ -670,8 +608,8 @@ export function ConfirmationPage({
             >
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
               {isDemo
-                ? 'Confirm Circuit & Start NE555 Demo'
-                : 'Confirm Circuit & Start Manual Diagnosis'}
+                ? 'Confirm example and start checks'
+                : 'Confirm details and start checks'}
             </button>
           ) : (
             <>
@@ -682,7 +620,7 @@ export function ConfirmationPage({
                 onClick={() => handleConfirm(true)}
                 className="px-4 py-2.5 border border-border text-text hover:bg-surface-raised text-sm rounded-sm disabled:opacity-40"
               >
-                Continue with Manual Entry
+                Continue with manual checks
               </button>
               <button
                 type="button"
@@ -692,7 +630,7 @@ export function ConfirmationPage({
                 className="chamfer inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-bg font-semibold text-sm hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                Confirm Circuit &amp; Start Diagnosis
+                Confirm details and start checks
               </button>
             </>
           )}
@@ -701,20 +639,20 @@ export function ConfirmationPage({
 
       <ConfirmDialog
         open={dialogOpen}
-        title="Confirm Circuit Model"
+        title="Start the circuit checks?"
         description={
           isDemo
-            ? 'Confirm the prepared NE555 example to begin the checks. The timing values are calculated examples, not physical measurements.'
+            ? 'The example circuit is ready for its checks. Its timing values are calculated examples, not physical measurements.'
             : isManualMode
-            ? 'Confirming will lock this student-entered circuit for the diagnosis. No external explanation service is used. Proceed?'
-            : 'Confirming will lock this circuit as the reference for the diagnosis and expected readings. Proceed?'
+            ? 'Your entered circuit details will be saved for these checks. You can review the results afterward.'
+            : 'These circuit details will be used to calculate reference values and guide the checks. Review them before continuing.'
         }
         confirmLabel={
           isDemo
-            ? 'Confirm & Start NE555 Example'
+            ? 'Start example checks'
             : isManualMode
-              ? 'Confirm & Start Manual Mode'
-              : 'Confirm & Generate Tests'
+              ? 'Start checks'
+              : 'Start checks'
         }
         busy={submitting}
         onConfirm={() => handleConfirm(isManualMode)}

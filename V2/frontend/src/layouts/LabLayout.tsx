@@ -29,14 +29,14 @@ export function LabLayout({
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-semibold tracking-tight text-text">
-                  Circuit Doc Bench
+                  Circuit Doctor
                 </span>
                 <span className="font-display text-xs text-primary uppercase">
                   V2
                 </span>
               </div>
               <p className="text-xs text-text-muted">
-                Don&apos;t just complete the experiment. Understand why it works.
+                Understand what your circuit is doing, one check at a time.
               </p>
             </div>
           </div>
@@ -65,7 +65,7 @@ export function LabLayout({
                     : 'border-border text-text-muted hover:text-text hover:bg-surface-raised'
                 }`}
               >
-                Confirm Circuit
+                Review circuit
               </button>
             )}
 
@@ -80,7 +80,7 @@ export function LabLayout({
                 }`}
               >
                 <Microscope className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
-                Diagnostic Lab
+                Workbench
               </button>
             )}
 

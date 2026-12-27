@@ -4,16 +4,16 @@ export default {
   theme: {
     extend: {
       colors: {
-        bg: '#0A0F0D',
-        surface: '#111916',
-        'surface-raised': '#18221E',
-        border: '#2A3A33',
-        text: '#E6EFEA',
-        'text-muted': '#8FA69B',
-        primary: '#4ADE80',
-        info: '#38BDF8',
-        warning: '#FBBF24',
-        danger: '#F87171',
+        bg: '#F8FAFC',
+        surface: '#FFFFFF',
+        'surface-raised': '#F1F5F9',
+        border: '#D8E0EA',
+        text: '#172033',
+        'text-muted': '#536174',
+        primary: '#166534',
+        info: '#0369A1',
+        warning: '#92400E',
+        danger: '#B91C1C',
         neutral: '#64748B',
       },
       fontFamily: {

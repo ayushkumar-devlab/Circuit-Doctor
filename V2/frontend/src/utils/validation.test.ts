@@ -47,6 +47,8 @@ test('validateCircuitImageFile rejects unsupported formats, empty, and oversized
 })
 
 test('inferDefaultUnitForTest selects CONTINUITY/Ohm/mA/Hz appropriately without defaulting continuity to V', () => {
+  assert.equal(inferDefaultUnitForTest(null), '')
+  assert.equal(inferDefaultUnitForTest({ expected_unit: null, objective: 'Check the circuit', instrument: '' }), '')
   assert.equal(
     inferDefaultUnitForTest({
       expected_unit: null,

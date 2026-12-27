@@ -29,7 +29,7 @@ export function ChamferPanel({
         {(label || rightSlot) && (
           <header className="flex items-center justify-between gap-2 mb-3 pb-2 border-b border-border">
             {label ? (
-              <h2 className="font-display text-xs uppercase tracking-wider text-text-muted">
+              <h2 className="text-sm font-semibold tracking-wide text-text-muted">
                 {label}
               </h2>
             ) : (

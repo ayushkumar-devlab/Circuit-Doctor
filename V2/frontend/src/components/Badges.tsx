@@ -21,7 +21,7 @@ export function ClaimTagBadge({ tag }: { tag: ClaimTag }) {
     return (
       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono uppercase border border-primary text-primary rounded-sm">
         <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-        OBSERVED
+        Seen in photo
       </span>
     )
   }
@@ -29,14 +29,14 @@ export function ClaimTagBadge({ tag }: { tag: ClaimTag }) {
     return (
       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono uppercase border border-info text-info rounded-sm">
         <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-        STUDENT ENTERED
+        Entered by you
       </span>
     )
   }
   return (
     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono uppercase border border-warning text-warning rounded-sm">
       <HelpCircle className="w-3 h-3" aria-hidden="true" />
-      ASSUMED
+      Uncertain
     </span>
   )
 }
@@ -45,7 +45,7 @@ export function ManualModeBadge() {
   return (
     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-mono uppercase border border-warning bg-warning/10 text-warning rounded-sm">
       <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-      Manual Entry Mode
+      Manual checks
     </span>
   )
 }
@@ -56,28 +56,28 @@ export function HypothesisStatusBadge({ status }: { status: HypothesisStatus }) 
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono uppercase border border-warning/60 bg-warning/10 text-warning rounded-full">
           <HelpCircle className="w-3 h-3" aria-hidden="true" />
-          OPEN
+          Needs checking
         </span>
       )
     case 'supported':
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono uppercase border border-danger/60 bg-danger/10 text-danger rounded-full">
           <CircleDot className="w-3 h-3" aria-hidden="true" />
-          SUPPORTED
+          Evidence supports it
         </span>
       )
     case 'weakened':
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono uppercase border border-info/60 bg-info/10 text-info rounded-full">
           <ArrowDown className="w-3 h-3" aria-hidden="true" />
-          WEAKENED
+          Less likely
         </span>
       )
     case 'eliminated':
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono uppercase border border-neutral/60 bg-neutral/10 text-neutral rounded-full">
           <MinusCircle className="w-3 h-3" aria-hidden="true" />
-          ELIMINATED
+          Ruled out
         </span>
       )
   }
@@ -121,7 +121,7 @@ export function VerdictBadge({ verdict }: { verdict: VerdictType | string }) {
     return (
       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono font-semibold uppercase border border-primary bg-primary/15 text-primary rounded-sm">
         <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-        MATCH
+        Matches reference
       </span>
     )
   }
@@ -129,14 +129,14 @@ export function VerdictBadge({ verdict }: { verdict: VerdictType | string }) {
     return (
       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono font-semibold uppercase border border-danger bg-danger/15 text-danger rounded-sm">
         <XCircle className="w-4 h-4" aria-hidden="true" />
-        MISMATCH
+        Different from reference
       </span>
     )
   }
   return (
     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono font-semibold uppercase border border-warning bg-warning/15 text-warning rounded-sm">
       <HelpCircle className="w-4 h-4" aria-hidden="true" />
-      INCONCLUSIVE
+      Cannot compare yet
     </span>
   )
 }

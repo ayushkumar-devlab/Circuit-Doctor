@@ -12,6 +12,7 @@ interface VerdictBannerProps {
   verdict: ComparisonVerdict
   aiFollowupError?: string | null
   nextTest?: TestStep | null
+  isNe555?: boolean
 }
 
 function formatQuantity(
@@ -27,7 +28,9 @@ export function VerdictBanner({
   verdict,
   aiFollowupError,
   nextTest,
+  isNe555 = false,
 }: VerdictBannerProps) {
+  const formatCtx = { isNe555 }
   const borderClass =
     verdict.verdict === 'MATCH'
       ? 'border-primary bg-primary/5'
@@ -40,31 +43,28 @@ export function VerdictBanner({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <VerdictBadge verdict={verdict.verdict} />
-          <span className="font-mono text-xs text-text-muted">
-            {verdict.verdict_id}
-          </span>
         </div>
         <span className="text-xs text-text-muted">
-          Measurement comparison
+          Reading comparison
         </span>
       </div>
 
       {/* Expected vs Measured side-by-side */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="border border-border bg-surface p-2.5 rounded-sm">
-          <div className="text-xs text-text-muted">Expected</div>
+          <div className="text-xs text-text-muted">Expected value</div>
           <div className="font-mono text-sm text-text tabular-nums mt-0.5">
             {formatQuantity(verdict.expected_value, verdict.expected_unit)}
           </div>
         </div>
         <div className="border border-border bg-surface p-2.5 rounded-sm">
-          <div className="text-xs text-text-muted">Measured</div>
+          <div className="text-xs text-text-muted">Your reading</div>
           <div className="font-mono text-sm text-text tabular-nums mt-0.5">
             {formatQuantity(verdict.measured_value, verdict.measured_unit)}
           </div>
         </div>
         <div className="border border-border bg-surface p-2.5 rounded-sm">
-          <div className="text-xs text-text-muted">Tolerance</div>
+          <div className="text-xs text-text-muted">Allowed difference</div>
           <div className="font-mono text-sm text-text tabular-nums mt-0.5">
             {formatMeasurementTolerance({
               tolerancePct: verdict.tolerance_pct,
@@ -74,23 +74,24 @@ export function VerdictBanner({
               emptyLabel: 'Not established',
             })}
           </div>
+          <p className="text-xs text-text-muted">The expected value is a reference. Your reading is the actual value you entered.</p>
         </div>
       </div>
 
-      <p className="text-sm text-text">{formatStudentText(verdict.reasoning)}</p>
+      <p className="text-sm text-text">{formatStudentText(verdict.reasoning, formatCtx)}</p>
 
       {verdict.tolerance_justification && (
         <p className="text-xs text-text-muted">
-          Tolerance justification:{' '}
+          Why this difference is allowed:{' '}
           <span className="font-mono text-text">
-            {formatStudentText(verdict.tolerance_justification)}
+            {formatStudentText(verdict.tolerance_justification, formatCtx)}
           </span>
         </p>
       )}
 
       {nextTest && (
-        <div className="text-xs font-mono text-info border-t border-border pt-2">
-          Next recommended test issued: {nextTest.test_id} — {formatStudentText(nextTest.objective)}
+        <div className="text-sm text-info border-t border-border pt-2">
+          Next check: {formatStudentText(nextTest.objective, formatCtx)}
         </div>
       )}
 
@@ -106,7 +107,7 @@ export function VerdictBanner({
           />
           <div className="space-y-1">
             <div className="font-semibold">
-              Measurement Saved — Additional Explanation Unavailable
+              Reading saved — more explanation unavailable
             </div>
             <p className="text-text">
               {sanitizeErrorText(

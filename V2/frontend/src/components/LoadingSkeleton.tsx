@@ -1,5 +1,5 @@
 export function LoadingSkeleton({
-  message = 'Reviewing the evidence...',
+  message = 'Checking the circuit information...',
 }: {
   message?: string
 }) {

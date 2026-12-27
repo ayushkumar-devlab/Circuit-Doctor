@@ -53,7 +53,7 @@ export const ALL_MEASUREMENT_UNITS: MeasurementUnit[] = [
 
 export function inferDefaultUnitForTest(
   test?: Pick<TestStep, 'expected_unit' | 'objective' | 'instrument'> | null
-): MeasurementUnit {
+): MeasurementUnit | '' {
   if (
     test?.expected_unit &&
     ALL_MEASUREMENT_UNITS.includes(test.expected_unit as MeasurementUnit)
@@ -71,7 +71,7 @@ export function inferDefaultUnitForTest(
   ) {
     return 'Hz'
   }
-  return 'V'
+  return ''
 }
 
 export function areUnitsCompatible(

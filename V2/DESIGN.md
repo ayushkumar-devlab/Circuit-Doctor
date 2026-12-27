@@ -1,21 +1,21 @@
 ﻿---
 version: alpha
 name: Circuit Doc Bench
-description: Lab-instrument UI for an evidence-driven circuit debugging agent. Dark bench theme, oscilloscope phosphor accent, restrained pixel/chamfer detail.
+description: Clear, beginner-friendly engineering interface with a white background, calm accent colors, and readable circuit data.
 colors:
-  bg: "#0A0F0D"
-  surface: "#111916"
-  surface-raised: "#18221E"
-  border: "#2A3A33"
-  text: "#E6EFEA"
-  text-muted: "#8FA69B"
-  primary: "#4ADE80"      # phosphor green: actions, verified
-  info: "#38BDF8"         # probe cyan: tests, instruments
-  warning: "#FBBF24"      # amber: uncertain, needs data
-  danger: "#F87171"       # red: fault supported, unsafe
+  bg: "#F8FAFC"
+  surface: "#FFFFFF"
+  surface-raised: "#F1F5F9"
+  border: "#D8E0EA"
+  text: "#172033"
+  text-muted: "#536174"
+  primary: "#166534"      # actions and verified
+  info: "#0369A1"         # test guidance and information
+  warning: "#92400E"      # uncertainty and caution
+  danger: "#B91C1C"       # safety warnings
   neutral: "#64748B"      # eliminated / inactive
 typography:
-  display: { fontFamily: "Silkscreen, monospace", fontSize: "14px", usage: "tiny section labels ONLY" }
+  display: { fontFamily: "Inter, system-ui, sans-serif", fontSize: "14px", usage: "section labels" }
   heading: { fontFamily: "Inter, system-ui, sans-serif", fontWeight: 600 }
   body: { fontFamily: "Inter, system-ui, sans-serif", fontSize: "15px", lineHeight: 1.6 }
   data: { fontFamily: "JetBrains Mono, monospace", fontSize: "14px", usage: "all measurements, pins, units, values" }
@@ -23,32 +23,31 @@ rounded: { none: "0px", sm: "2px", md: "4px" }
 spacing: { base: "4px", scale: [4, 8, 12, 16, 24, 32, 48] }
 ---
 
-# Circuit Doc Bench: Design System
+# Circuit Doctor V2: Design System
 
 ## 1. Visual theme and atmosphere
 
-The product is a **bench instrument**, not a game and not a chatbot. Think oscilloscope
-screen plus lab notebook: dark, calm, dense with useful data, and trustworthy.
-A small pixel/chamfer detail gives it identity and a nod to retro block-style UIs, but
-it is an accent only. Readability of numbers and evidence always wins over style.
+The product is a clear engineering workspace for students. Use a clean white background,
+short explanations, and useful evidence without requiring prior electronics knowledge.
+Readability of numbers, instructions, and uncertainty always wins over decoration.
 
-Mood: focused, precise, honest about uncertainty.
-Density: medium-high on the Debugging Lab, spacious on Dashboard and Report.
+Mood: focused, supportive, precise, and honest about uncertainty.
+Density: simple and spacious across the Dashboard, Workbench, and Report.
 
 ## 2. Color roles
 
 | Token | Hex | Meaning (use consistently) |
 |---|---|---|
-| bg | #0A0F0D | App background |
-| surface | #111916 | Panels and cards |
-| surface-raised | #18221E | Inputs, hovered rows, modals |
-| border | #2A3A33 | All outlines, 1px (2px on primary panels) |
-| text | #E6EFEA | Primary text |
-| text-muted | #8FA69B | Labels, helper text |
-| primary | #4ADE80 | Primary buttons, VERIFIED state, scope trace |
-| info | #38BDF8 | Diagnostic tests, probe/instrument references |
-| warning | #FBBF24 | Uncertain, missing information, assumptions |
-| danger | #F87171 | Supported fault, safety warning |
+| bg | #F8FAFC | App background |
+| surface | #FFFFFF | Panels and cards |
+| surface-raised | #F1F5F9 | Inputs and secondary surfaces |
+| border | #D8E0EA | Subtle outlines |
+| text | #172033 | Primary text |
+| text-muted | #536174 | Labels and helper text |
+| primary | #166534 | Primary actions and verified state |
+| info | #0369A1 | Test guidance and information |
+| warning | #92400E | Uncertainty and caution |
+| danger | #B91C1C | Safety warnings |
 | neutral | #64748B | Eliminated hypotheses, disabled |
 
 Rules:
@@ -60,7 +59,7 @@ Rules:
 
 - Inter for headings and body.
 - JetBrains Mono for **every** measurement, pin number, component value, unit and formula.
-- Silkscreen (pixel font) only for tiny uppercase section labels such as "HYPOTHESES" or "TEST 03". Never for sentences, buttons or data. Never below 12px.
+- Use the same readable sans-serif typography for headings, labels, and body copy.
 - Numbers use tabular figures. Always show units ("4.98 V", "1.2 kHz").
 
 ## 4. Shape, depth, spacing
@@ -72,7 +71,7 @@ Rules:
 
 ## 5. Components
 
-**Panel**: surface background, 1px border, chamfered corner, Silkscreen label top-left.
+**Panel**: white surface, subtle 1px border, readable section heading.
 
 **Hypothesis chip/row**: title, one-line evidence summary, status badge.
 Status mapping (must match backend enum):
@@ -107,7 +106,7 @@ OBSERVED (primary outline) or ASSUMED (warning outline). Unknowns are listed und
 - Below 1024px: stack to one column in the order test card, form, hypotheses, circuit.
 
 Dashboard: upload card, recent sessions list, one "Start diagnostic" call to action.
-Report page: single column, print-friendly (light-on-dark inverted via @media print).
+Report page: single column, white background, print-friendly.
 
 ## 7. Motion and feedback
 
@@ -135,7 +134,7 @@ Don't:
 
 ## 10. Implementation notes (Tailwind + React)
 
-Define the tokens above in `tailwind.config.js` under `theme.extend.colors`, load Inter, JetBrains Mono and Silkscreen from Google Fonts (or self-host), and implement the chamfer as a reusable class:
+Define the tokens above in `tailwind.config.js` under `theme.extend.colors` and use readable sans-serif typography. Use monospace only for values and pin labels.
 
 ```css
 .chamfer { clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 4px, 100% calc(100% - 4px),

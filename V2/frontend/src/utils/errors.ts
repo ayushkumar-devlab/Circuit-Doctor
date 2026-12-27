@@ -51,31 +51,31 @@ export function formatApiErrorMessage(err: unknown, fallback: string): string {
   if (err.status === 429) {
     const safeDetail = sanitizeErrorText(err.message, '')
     if (/daily|session|limit|quota/i.test(safeDetail)) {
-      return `The daily or session limit has been reached: ${safeDetail}`
+      return `You have reached the current usage limit: ${safeDetail}`
     }
-    return 'The daily or session limit has been reached. Your session is saved — please wait before trying again.'
+    return 'You have reached the current usage limit. Your work is saved — please wait before trying again.'
   }
 
   if (err.status === 503) {
     if (err.sessionId) {
-      return `Image analysis is temporarily unavailable. Your session (${err.sessionId}) and entered details are saved — please retry when ready.`
+      return 'Photo analysis is temporarily unavailable. Your work is saved — try again later or enter the circuit details yourself.'
     }
-    return 'Image analysis is temporarily unavailable. Your session and entered details are saved — please retry when ready.'
+    return 'Photo analysis is temporarily unavailable. Please try again later.'
   }
 
   if (err.status === 504) {
-    return 'Image analysis took too long to finish. Your session is saved — please try again.'
+    return 'Photo analysis took too long. Your work is saved — please try again.'
   }
 
   if (err.status === 409) {
     return sanitizeErrorText(
       err.message,
-      'This step has already been completed or updated. Refresh to see the latest state.'
+      'This information has already changed. Refresh the page to see the latest details.'
     )
   }
 
   if (err.status === 410) {
-    return 'This session has expired (HTTP 410). Please start a new diagnostic session.'
+    return 'This saved session has expired. Please start a new one.'
   }
 
   if (err.status === 413) {
@@ -85,7 +85,7 @@ export function formatApiErrorMessage(err: unknown, fallback: string): string {
   if (err.status === 0) {
     return sanitizeErrorText(
       err.message,
-      'Unable to reach Circuit Doc. Check your connection and try again.'
+      'Unable to reach Circuit Doctor. Check your internet connection and try again.'
     )
   }
 

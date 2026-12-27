@@ -33,11 +33,11 @@ async function seedPendingSession(page: Page): Promise<void> {
 
 async function openManualCircuit(page: Page): Promise<void> {
   await page.goto('/')
-  await expect(page.getByText('Circuit Doc Bench')).toBeVisible()
+  await expect(page.getByText('Circuit Doctor')).toBeVisible()
   await seedPendingSession(page)
-  await page.getByRole('button', { name: 'Enter Circuit Manually' }).click()
+  await page.getByRole('button', { name: 'Enter circuit details instead' }).click()
   await expect(
-    page.getByRole('heading', { name: 'Manual Circuit Entry' })
+    page.getByRole('heading', { name: 'Enter your circuit details' })
   ).toBeVisible()
 }
 
@@ -66,13 +66,13 @@ test('student completes manual NE555 diagnosis, recovers after refresh, and open
   )
 
   await openManualCircuit(page)
-  await page.getByRole('button', { name: 'Load Example Circuit' }).click()
-  await expect(page.getByText('Example Circuit Loaded (Student-Editable):')).toBeVisible()
+  await page.getByRole('button', { name: 'Load NE555 example' }).click()
+  await expect(page.getByText('Example circuit loaded (editable):')).toBeVisible()
 
-  await expect(page.getByLabel('Topology')).toHaveValue('NE555 astable')
-  await expect(page.getByLabel('IC / Variant')).toHaveValue('NE555')
-  await expect(page.getByLabel('Supply voltage (V)')).toHaveValue('5')
-  await expect(page.getByLabel('Supply tolerance (±%)')).toHaveValue('5')
+  await expect(page.getByLabel('Circuit type')).toHaveValue('NE555 astable')
+  await expect(page.getByLabel('Main chip or part')).toHaveValue('NE555')
+  await expect(page.getByLabel('Power supply voltage (V)')).toHaveValue('5')
+  await expect(page.getByLabel('Power supply tolerance (how much it may vary, %)')).toHaveValue('5')
 
   const expectedComponents = [
     ['NE555', '', '', ''],
@@ -110,49 +110,61 @@ test('student completes manual NE555 diagnosis, recovers after refresh, and open
   }
   expect(renderedConnections).toEqual(expectedConnections)
 
-  await page.getByRole('button', { name: 'Save Manual Circuit & Review' }).click()
+  await page.getByRole('button', { name: 'Review these circuit details' }).click()
   await expect(
-    page.getByText('Student-Entered Circuit — Confirmation Required')
+    page.getByText('Check the circuit details you entered')
   ).toBeVisible()
   await page
-    .getByRole('button', { name: 'Confirm Circuit & Start Manual Diagnosis' })
+    .getByRole('button', { name: 'Confirm details and start checks' })
     .click()
   await page.getByRole('dialog').getByRole('button', {
-    name: 'Confirm & Start Manual Mode',
+    name: 'Start checks',
   }).click()
 
   const currentTest = page.getByRole('heading', {
-    name: 'CURRENT DIAGNOSTIC TEST',
+    name: 'YOUR NEXT CHECK',
   })
   await expect(currentTest).toBeVisible()
-  await expect(page.locator('article').filter({ hasText: 'T1' })).toContainText(
+  await expect(page.locator('article').filter({ hasText: 'Check 1' })).toContainText(
     '5 V'
   )
   await page.locator('#obs-measured-value').fill('5')
-  await page.getByRole('button', { name: 'Submit Measurement' }).click()
-  await expect(page.getByText('MATCH', { exact: true })).toBeVisible()
-  await expect(page.locator('article').filter({ hasText: 'T2' })).toBeVisible()
+  await page.getByRole('button', { name: 'Save reading' }).click()
+  await expect(page.getByText('Matches reference', { exact: true })).toBeVisible()
+  await expect(page.locator('article').filter({ hasText: 'Check 2' })).toBeVisible()
 
   await page.reload()
   await expect(currentTest).toBeVisible()
-  await expect(page.locator('article').filter({ hasText: 'T1' })).toContainText(
-    'COMPLETED'
+  await expect(page.locator('article').filter({ hasText: 'Check 1' })).toContainText(
+    'Done'
   )
-  await expect(page.getByText('MATCH', { exact: true })).toBeVisible()
+  await expect(page.getByText('Matches reference', { exact: true })).toBeVisible()
 
-  const t2Text = await page.locator('article').filter({ hasText: 'T2' }).innerText()
-  const expectedFrequency = t2Text.match(/Expected result:\s*([\d.]+)\s*Hz/i)
+  const t2Text = await page.locator('article').filter({ hasText: 'Check 2' }).innerText()
+  const expectedFrequency = t2Text.match(/Expected value:\s*([\d.]+)\s*Hz/i)
   expect(expectedFrequency).not.toBeNull()
   await page.locator('#obs-measured-value').fill(expectedFrequency![1])
-  await page.getByRole('button', { name: 'Submit Measurement' }).click()
+  await page.getByRole('button', { name: 'Save reading' }).click()
   await expect(page.getByText('Resolved', { exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: 'Report', exact: true }).click()
   await expect(
-    page.getByRole('heading', { name: 'DIAGNOSTIC REPORT' })
+    page.getByRole('heading', { name: 'NE555 repeating timer diagnosis' })
   ).toBeVisible()
   await expect(
-    page.getByText('Circuit Verified')
+    page.getByText('The circuit diagnosis is resolved')
+  ).toBeVisible()
+  await expect(
+    page.getByText('Diagnosis summary', { exact: true })
+  ).toBeVisible()
+  await expect(
+    page.getByText('Recommended next action', { exact: true })
+  ).toBeVisible()
+  await expect(
+    page.getByText('No further test is currently pending', { exact: true })
+  ).toBeVisible()
+  await expect(
+    page.getByText('Technical details', { exact: true })
   ).toBeVisible()
   expect(browserErrors).toEqual([])
 })
@@ -165,8 +177,8 @@ test('manual circuit example remains usable on a narrow screen', async ({ page }
   )
 
   await openManualCircuit(page)
-  await page.getByRole('button', { name: 'Load Example Circuit' }).click()
-  await expect(page.getByText('Example Circuit Loaded (Student-Editable):')).toBeVisible()
+  await page.getByRole('button', { name: 'Load NE555 example' }).click()
+  await expect(page.getByText('Example circuit loaded (editable):')).toBeVisible()
   await expect(
     page.locator('input[aria-label^="Manual connection "][aria-label$=" from"]')
   ).toHaveCount(12)

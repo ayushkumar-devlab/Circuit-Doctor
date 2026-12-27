@@ -32,9 +32,9 @@ function monitorBrowserIssues(page: Page, expectedHttpStatuses = [404]): string[
 
 async function clickDemo(page: Page): Promise<void> {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Try NE555 Example' }).click()
+  await page.getByRole('button', { name: 'Try the 555 timer example' }).click()
   await expect(
-    page.getByRole('heading', { name: 'Prepared NE555 Demo — Review and Confirm' })
+    page.getByRole('heading', { name: 'Review the NE555 example circuit' })
   ).toBeVisible()
 }
 
@@ -51,9 +51,9 @@ test('student confirms, measures, recovers, and reports the NE555 demo', async (
   const guestCookie = issuedCookies.find((cookie) => cookie.httpOnly)
   expect(guestCookie).toBeDefined()
 
-  await expect(page.getByLabel('Topology')).toHaveValue('NE555 astable')
-  await expect(page.getByLabel('Timer IC')).toHaveValue('NE555')
-  await expect(page.getByLabel('Supply voltage (V)')).toHaveValue('5')
+  await expect(page.getByLabel('Circuit type')).toHaveValue('NE555 astable')
+  await expect(page.getByLabel('Main chip or part')).toHaveValue('NE555')
+  await expect(page.getByLabel('Power supply voltage (V)')).toHaveValue('5')
   await expect(page.getByLabel('Component 2 value')).toHaveValue('10')
   await expect(page.getByLabel('Component 3 value')).toHaveValue('47')
   await expect(page.getByLabel('Component 4 value')).toHaveValue('10')
@@ -72,44 +72,45 @@ test('student confirms, measures, recovers, and reports the NE555 demo', async (
   )
   expect(cookieAfterCreate?.value).toBe(guestCookie?.value)
 
-  await page.getByRole('button', { name: 'Confirm Circuit & Start NE555 Demo' }).click()
+  await page.getByRole('button', { name: 'Confirm example and start checks' }).click()
   await page.getByRole('dialog').getByRole('button', {
-    name: 'Confirm & Start NE555 Example',
+    name: 'Start example checks',
   }).click()
   await expect(
-    page.getByRole('heading', { name: 'CURRENT DIAGNOSTIC TEST' })
+    page.getByRole('heading', { name: 'YOUR NEXT CHECK' })
   ).toBeVisible()
   await expect(page.getByText('Prepared NE555 Demo:', { exact: false })).toBeVisible()
 
   await page.locator('#obs-measured-value').fill('5')
-  await page.getByRole('button', { name: 'Submit Measurement' }).click()
-  await expect(page.getByText('MATCH', { exact: true })).toBeVisible()
-  await expect(page.locator('article').filter({ hasText: 'T2' })).toBeVisible()
+  await page.getByRole('button', { name: 'Save reading' }).click()
+  await expect(page.getByText('Matches reference', { exact: true })).toBeVisible()
+  await expect(page.locator('article').filter({ hasText: 'Check 2' })).toBeVisible()
 
   await page.reload()
   await expect(
-    page.getByRole('heading', { name: 'CURRENT DIAGNOSTIC TEST' })
+    page.getByRole('heading', { name: 'YOUR NEXT CHECK' })
   ).toBeVisible()
-  await expect(page.locator('article').filter({ hasText: 'T1' })).toContainText(
-    'COMPLETED'
+  await expect(page.locator('article').filter({ hasText: 'Check 1' })).toContainText(
+    'Done'
   )
   const restoredCookie = (await page.context().cookies(apiUrl)).find(
     (cookie) => cookie.name === guestCookie?.name
   )
   expect(restoredCookie?.value).toBe(guestCookie?.value)
 
-  const t2Text = await page.locator('article').filter({ hasText: 'T2' }).innerText()
-  const expectedFrequency = t2Text.match(/Expected result:\s*([\d.]+)\s*Hz/i)
+  const t2Text = await page.locator('article').filter({ hasText: 'Check 2' }).innerText()
+  const expectedFrequency = t2Text.match(/Expected value:\s*([\d.]+)\s*Hz/i)
   expect(expectedFrequency).not.toBeNull()
   await page.locator('#obs-measured-value').fill(expectedFrequency![1])
-  await page.getByRole('button', { name: 'Submit Measurement' }).click()
+  await page.getByRole('button', { name: 'Save reading' }).click()
   await expect(page.getByText('Resolved', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Report', exact: true }).click()
   await expect(
-    page.getByRole('heading', { name: 'DIAGNOSTIC REPORT' })
+    page.getByRole('heading', { name: 'NE555 repeating timer diagnosis' })
   ).toBeVisible()
-  await expect(page.getByText('Prepared NE555 Demo Example')).toBeVisible()
-  await expect(page.getByText('Prepared demo report:', { exact: false })).toBeVisible()
+  await expect(page.getByText('Calculated, not measured').first()).toBeVisible()
+  await page.getByText('Technical details', { exact: true }).click()
+  await expect(page.getByText('Prepared demo', { exact: true })).toBeVisible()
   expect(issues).toEqual([])
 })
 
@@ -121,7 +122,7 @@ test('demo circuit confirmation is usable on a narrow screen', async ({ page }) 
   )
 
   await clickDemo(page)
-  await expect(page.getByLabel('Supply voltage (V)')).toHaveValue('5')
+  await expect(page.getByLabel('Power supply voltage (V)')).toHaveValue('5')
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth
@@ -151,7 +152,7 @@ test('another guest cannot open a demo session by its ID', async ({
   const secondPage = await secondContext.newPage()
   const secondGuestIssues = monitorBrowserIssues(secondPage)
   await secondPage.goto('/')
-  await secondPage.getByLabel('Open Session by ID').fill(sessionId!)
+  await secondPage.getByLabel('Open saved work with its code').fill(sessionId!)
   await secondPage.getByRole('button', { name: 'Open' }).click()
   await expect(secondPage.getByText('Session not found.', { exact: true })).toBeVisible()
 
@@ -168,15 +169,15 @@ test('unavailable image analysis preserves recovery and manual/demo options', as
     route.fulfill({ status: 200, contentType: 'text/css', body: '' })
   )
   await page.goto('/')
-  await page.getByLabel('Observed Problem / Objective').fill('NE555 output does not blink')
+  await page.getByLabel('What is happening with the circuit?').fill('NE555 output does not blink')
   await page.locator('input[type="file"]').setInputFiles(
     '../backend/tests/fixtures/synthetic_circuit.png'
   )
-  await page.getByRole('button', { name: 'Analyse Circuit' }).click()
+  await page.getByRole('button', { name: 'Analyze circuit photo' }).click()
   await expect(
-    page.getByText(/Image analysis is temporarily unavailable/i)
+    page.getByText(/Photo analysis is temporarily unavailable/i)
   ).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Enter Circuit Manually' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Try NE555 Example' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Enter circuit details instead' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Try the 555 timer example' })).toBeVisible()
   expect(issues).toEqual([])
 })

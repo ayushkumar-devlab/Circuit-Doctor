@@ -249,7 +249,7 @@ def generate_deterministic_initial_diagnosis(
             Hypothesis(
                 id="H1",
                 title="Pin 4 (RESET) or supply rail not holding operating voltage",
-                evidence_summary=f"Manual diagnostic mode for NE555 astable ({problem_description[:80]})",
+                evidence_summary="Manual diagnostic mode for the confirmed NE555 astable circuit.",
                 tag=ClaimTag.ASSUMED,
                 status=HypothesisStatus.OPEN,
                 rationale="NE555 requires Pin 4 (RESET) tied high near VCC to oscillate.",

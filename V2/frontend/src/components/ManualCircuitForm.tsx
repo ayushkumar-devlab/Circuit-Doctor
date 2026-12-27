@@ -17,62 +17,18 @@ interface ManualCircuitFormProps {
   onCancel: () => void
 }
 
-const DEFAULT_COMPONENTS: ComponentSpec[] = [
-  {
-    name: 'NE555',
-    kind: 'IC',
-    value: null,
-    unit: null,
-    tolerance_pct: null,
-    confidence: 1.0,
-    tag: 'STUDENT_ENTERED',
-  },
-  {
-    name: 'R1',
-    kind: 'resistor',
-    value: 1,
-    unit: 'kOhm',
-    tolerance_pct: 5,
-    confidence: 1.0,
-    tag: 'STUDENT_ENTERED',
-  },
-  {
-    name: 'R2',
-    kind: 'resistor',
-    value: 10,
-    unit: 'kOhm',
-    tolerance_pct: 5,
-    confidence: 1.0,
-    tag: 'STUDENT_ENTERED',
-  },
-  {
-    name: 'C1',
-    kind: 'capacitor',
-    value: 10,
-    unit: 'uF',
-    tolerance_pct: 10,
-    confidence: 1.0,
-    tag: 'STUDENT_ENTERED',
-  },
-]
-
 export function ManualCircuitForm({
   sessionId,
   onSubmitted,
   onCancel,
 }: ManualCircuitFormProps) {
   const submitLockRef = useRef(false)
-  const [topology, setTopology] = useState('NE555 astable')
-  const [variant, setVariant] = useState('NE555')
-  const [vccVolts, setVccVolts] = useState('9.0')
-  const [vccTolerancePct, setVccTolerancePct] = useState('5')
-  const [components, setComponents] = useState<ComponentSpec[]>(() =>
-    structuredClone(DEFAULT_COMPONENTS)
-  )
-  const [connections, setConnections] = useState<CircuitConnection[]>([
-    { from_node: 'NE555.pin_1', to_node: 'GND', tag: 'STUDENT_ENTERED', notes: '' },
-    { from_node: 'NE555.pin_8', to_node: 'VCC', tag: 'STUDENT_ENTERED', notes: '' },
-  ])
+  const [topology, setTopology] = useState('')
+  const [variant, setVariant] = useState('')
+  const [vccVolts, setVccVolts] = useState('')
+  const [vccTolerancePct, setVccTolerancePct] = useState('')
+  const [components, setComponents] = useState<ComponentSpec[]>([])
+  const [connections, setConnections] = useState<CircuitConnection[]>([])
   const [missingNotes, setMissingNotes] = useState('')
   const [templateLoaded, setTemplateLoaded] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -99,11 +55,19 @@ export function ManualCircuitForm({
     setError(null)
 
     if (!topology.trim() || !variant.trim()) {
-      setError('Circuit topology and IC variant are required.')
+      setError('Enter the circuit type and the main chip name. If you are not sure, use the example circuit or leave this screen and retry with a photo.')
       return
     }
     if (components.length === 0) {
-      setError('Add at least one component before continuing.')
+      setError('Add at least one part you can identify before continuing.')
+      return
+    }
+    if (components.some((component) => !component.name.trim() || !component.kind.trim())) {
+      setError('Enter a name and type for each part, or remove any blank part row.')
+      return
+    }
+    if (connections.some((connection) => !connection.from_node.trim() || !connection.to_node.trim())) {
+      setError('For each wire you add, enter both ends. Remove any blank wire row.')
       return
     }
 
@@ -111,6 +75,24 @@ export function ManualCircuitForm({
     const parsedVccTol = vccTolerancePct.trim()
       ? Number(vccTolerancePct.trim())
       : null
+    if (parsedVcc !== null && (!Number.isFinite(parsedVcc) || parsedVcc <= 0)) {
+      setError('Power supply voltage must be a number greater than zero, or leave it blank if unknown.')
+      return
+    }
+    if (parsedVccTol !== null && (!Number.isFinite(parsedVccTol) || parsedVccTol < 0 || parsedVccTol > 99)) {
+      setError('Power supply tolerance must be between 0 and 99%.')
+      return
+    }
+    if (components.some((component) =>
+      (component.value !== null && !Number.isFinite(component.value)) ||
+      (component.tolerance_pct != null &&
+        (!Number.isFinite(component.tolerance_pct) ||
+          component.tolerance_pct < 0 ||
+          component.tolerance_pct > 100))
+    )) {
+      setError('Check that part values are numbers and tolerances are between 0 and 100%.')
+      return
+    }
 
     const model: CircuitModel = {
       topology: topology.trim(),
@@ -135,7 +117,7 @@ export function ManualCircuitForm({
       onSubmitted(res)
     } catch (err) {
       setError(
-        formatApiErrorMessage(err, 'Failed to save manual circuit model.')
+        formatApiErrorMessage(err, 'Could not save your circuit details. Check your connection and try again.')
       )
     } finally {
       submitLockRef.current = false
@@ -148,11 +130,10 @@ export function ManualCircuitForm({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-info">
-            Manual Circuit Entry
+            Enter your circuit details
           </h3>
           <p className="text-xs text-text-muted">
-            Student-entered items are tagged <span className="font-mono text-info">STUDENT ENTERED</span>{' '}
-            (or <span className="font-mono text-warning">ASSUMED</span> when marked uncertain).
+            Enter only values and connections you can identify. Leave unknown values blank and mark uncertain details.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -162,7 +143,7 @@ export function ManualCircuitForm({
             onClick={handleLoadExample}
             className="px-2.5 py-1 text-xs border border-primary text-primary hover:bg-primary/10 rounded-sm font-semibold disabled:opacity-50"
           >
-            Load Example Circuit
+            Load NE555 example
           </button>
           <button
             type="button"
@@ -170,7 +151,7 @@ export function ManualCircuitForm({
             onClick={onCancel}
             className="px-2.5 py-1 text-xs border border-border text-text-muted hover:text-text rounded-sm disabled:opacity-50"
           >
-            Back to Image Retry
+            Back
           </button>
         </div>
       </div>
@@ -180,8 +161,8 @@ export function ManualCircuitForm({
           role="status"
           className="border border-primary/50 bg-primary/10 px-3 py-2 rounded-sm text-xs text-text"
         >
-          <strong className="text-primary">Example Circuit Loaded (Student-Editable):</strong>{' '}
-          NE555 astable circuit (5 V, R1=10 kΩ, R2=47 kΩ, C1=10 µF, C2=10 nF, 12 connections).
+          <strong className="text-primary">Example circuit loaded (editable):</strong>{' '}
+          NE555 timer example (5 V, R1=10 kΩ, R2=47 kΩ, C1=10 µF, C2=10 nF, 12 connections). “Astable” means it repeats its on-and-off cycle.
           Review and edit any value or connection to match your actual circuit before submitting.
         </div>
       )}
@@ -189,7 +170,7 @@ export function ManualCircuitForm({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div>
           <label htmlFor="man-topology" className="block text-xs text-text-muted mb-1">
-            Topology
+            Circuit type
           </label>
           <input
             id="man-topology"
@@ -197,12 +178,15 @@ export function ManualCircuitForm({
             value={topology}
             disabled={submitting}
             onChange={(e) => setTopology(e.target.value)}
+            placeholder="e.g. repeating timer"
+            aria-describedby="man-topology-help"
             className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 text-sm text-text"
           />
+          <p id="man-topology-help" className="mt-1 text-xs text-text-muted">Describe what it does. If you do not know, enter “Unknown”.</p>
         </div>
         <div>
           <label htmlFor="man-variant" className="block text-xs text-text-muted mb-1">
-            IC / Variant
+            Main chip or part
           </label>
           <input
             id="man-variant"
@@ -210,12 +194,15 @@ export function ManualCircuitForm({
             value={variant}
             disabled={submitting}
             onChange={(e) => setVariant(e.target.value)}
+            placeholder="e.g. NE555"
+            aria-describedby="man-variant-help"
             className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-sm text-text"
           />
+          <p id="man-variant-help" className="mt-1 text-xs text-text-muted">Usually printed on the largest chip. If you cannot read it, enter “Unknown” rather than guessing.</p>
         </div>
         <div>
           <label htmlFor="man-vcc" className="block text-xs text-text-muted mb-1">
-            Supply voltage (V)
+            Power supply voltage (V)
           </label>
           <input
             id="man-vcc"
@@ -224,12 +211,15 @@ export function ManualCircuitForm({
             value={vccVolts}
             disabled={submitting}
             onChange={(e) => setVccVolts(e.target.value)}
+            placeholder="e.g. 5"
+            aria-describedby="man-vcc-help"
             className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-sm text-text tabular-nums"
           />
+          <p id="man-vcc-help" className="mt-1 text-xs text-text-muted">Read this from the power source label; do not guess.</p>
         </div>
         <div>
           <label htmlFor="man-vcc-tol" className="block text-xs text-text-muted mb-1">
-            Supply tolerance (±%)
+            Power supply tolerance (how much it may vary, %)
           </label>
           <input
             id="man-vcc-tol"
@@ -247,7 +237,10 @@ export function ManualCircuitForm({
       {/* Components */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-text">Components</span>
+          <div>
+            <h4 className="text-sm font-semibold text-text">Parts in the circuit</h4>
+            <p className="text-xs text-text-muted">Add each part you can identify. Copy its printed value and unit; leave unknown values blank.</p>
+          </div>
           <button
             type="button"
             disabled={submitting}
@@ -255,10 +248,10 @@ export function ManualCircuitForm({
               setComponents((prev) => [
                 ...prev,
                 {
-                  name: `R${prev.length + 1}`,
-                  kind: 'resistor',
+                  name: '',
+                  kind: '',
                   value: null,
-                  unit: 'kOhm',
+                  unit: null,
                   tolerance_pct: null,
                   confidence: 1.0,
                   tag: 'STUDENT_ENTERED',
@@ -268,7 +261,7 @@ export function ManualCircuitForm({
             className="inline-flex items-center gap-1 px-2 py-1 text-xs border border-info text-info hover:bg-info/10 rounded-sm disabled:opacity-50"
           >
             <Plus className="w-3 h-3" aria-hidden="true" />
-            Add Component
+            Add part
           </button>
         </div>
 
@@ -276,8 +269,9 @@ export function ManualCircuitForm({
           {components.map((c, idx) => (
             <div
               key={idx}
-              className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-[1fr_1fr_90px_80px_70px_auto_auto] gap-2 items-center border border-border bg-surface p-2 rounded-sm"
+              className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-[1fr_1fr_90px_90px_100px_auto_auto] gap-2 items-end border border-border bg-surface p-2 rounded-sm"
             >
+              <label className="block text-xs text-text-muted">Name (e.g. R1)
               <input
                 type="text"
                 aria-label={`Manual component ${idx + 1} name`}
@@ -288,9 +282,11 @@ export function ManualCircuitForm({
                     p.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x))
                   )
                 }
-                placeholder="Name"
+                placeholder="R1"
                 className="min-w-0 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
               />
+              </label>
+              <label className="block text-xs text-text-muted">Part type
               <input
                 type="text"
                 aria-label={`Manual component ${idx + 1} kind`}
@@ -301,9 +297,11 @@ export function ManualCircuitForm({
                     p.map((x, i) => (i === idx ? { ...x, kind: e.target.value } : x))
                   )
                 }
-                placeholder="Kind"
+                placeholder="e.g. resistor"
                 className="min-w-0 bg-surface-raised border border-border rounded-sm px-2 py-1 text-xs text-text"
               />
+              </label>
+              <label className="block text-xs text-text-muted">Value
               <input
                 type="number"
                 step="any"
@@ -322,6 +320,8 @@ export function ManualCircuitForm({
                 placeholder="Value"
                 className="min-w-0 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text tabular-nums"
               />
+              </label>
+              <label className="block text-xs text-text-muted">Unit
               <select
                 aria-label={`Manual component ${idx + 1} unit`}
                 value={c.unit ?? ''}
@@ -335,13 +335,15 @@ export function ManualCircuitForm({
                 }
                 className="min-w-0 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
               >
-                <option value="">Unit</option>
+                <option value="">Choose unit</option>
                 {['Ohm', 'kOhm', 'MOhm', 'uF', 'nF', 'V', 'mA', 'Hz'].map((unit) => (
                   <option key={unit} value={unit}>
                     {formatMeasurementUnit(unit)}
                   </option>
                 ))}
               </select>
+              </label>
+              <label className="block text-xs text-text-muted">Tolerance (how much value may vary, %)
               <input
                 type="number"
                 step="any"
@@ -360,9 +362,10 @@ export function ManualCircuitForm({
                     )
                   )
                 }
-                placeholder="Tol%"
+                placeholder="e.g. 5"
                 className="min-w-0 bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text tabular-nums"
               />
+              </label>
               <label className="inline-flex items-center gap-1 text-xs text-warning whitespace-nowrap">
                 <input
                   type="checkbox"
@@ -399,20 +402,23 @@ export function ManualCircuitForm({
       {/* Explicit Connections */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-text">Explicit Connections</span>
+          <div>
+            <h4 className="text-sm font-semibold text-text">Connections you can confirm</h4>
+            <p className="text-xs text-text-muted">Add a row only when you can identify both ends of a wire. For the NE555 example, “NE555.pin_1” means pin 1 on that chip.</p>
+          </div>
           <button
             type="button"
             disabled={submitting}
             onClick={() =>
               setConnections((prev) => [
                 ...prev,
-                { from_node: 'NE555.pin_2', to_node: 'NE555.pin_6', tag: 'STUDENT_ENTERED', notes: '' },
+                { from_node: '', to_node: '', tag: 'STUDENT_ENTERED', notes: '' },
               ])
             }
             className="inline-flex items-center gap-1 px-2 py-1 text-xs border border-info text-info hover:bg-info/10 rounded-sm disabled:opacity-50"
           >
             <Plus className="w-3 h-3" aria-hidden="true" />
-            Add Connection
+            Add connection
           </button>
         </div>
         <div className="space-y-2">
@@ -431,7 +437,7 @@ export function ManualCircuitForm({
                     p.map((x, i) => (i === idx ? { ...x, from_node: e.target.value } : x))
                   )
                 }
-                placeholder="e.g. NE555.pin_1"
+                placeholder="From (e.g. NE555.pin_1)"
                 className="bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
               />
               <input
@@ -444,7 +450,7 @@ export function ManualCircuitForm({
                     p.map((x, i) => (i === idx ? { ...x, to_node: e.target.value } : x))
                   )
                 }
-                placeholder="e.g. GND"
+                placeholder="To (e.g. GND)"
                 className="bg-surface-raised border border-border rounded-sm px-2 py-1 font-mono text-xs text-text"
               />
               <label className="inline-flex items-center gap-1 text-xs text-warning whitespace-nowrap">
@@ -482,7 +488,7 @@ export function ManualCircuitForm({
 
       <div>
         <label htmlFor="man-missing" className="block text-xs text-text-muted mb-1">
-          Uncertain or Missing Information Notes (one per line, optional)
+          Details you are unsure about (optional)
         </label>
         <textarea
           id="man-missing"
@@ -490,6 +496,7 @@ export function ManualCircuitForm({
           value={missingNotes}
           disabled={submitting}
           onChange={(e) => setMissingNotes(e.target.value)}
+          placeholder="For example: the marking on C1 is hard to read."
           className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 text-xs text-text"
         />
       </div>
@@ -511,7 +518,7 @@ export function ManualCircuitForm({
           aria-busy={submitting}
           className="chamfer inline-flex items-center gap-2 px-4 py-2 bg-primary text-bg font-semibold text-sm hover:opacity-90 disabled:opacity-40"
         >
-          Save Manual Circuit &amp; Review
+          Review these circuit details
           <ArrowRight className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>

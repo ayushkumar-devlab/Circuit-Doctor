@@ -24,6 +24,7 @@ import {
   formatComponentName,
   formatMeasurementUnit,
   formatStudentText,
+  isNe555Circuit,
 } from '../utils/formatters'
 
 interface DiagnosticWorkspacePageProps {
@@ -50,6 +51,8 @@ export function DiagnosticWorkspacePage({
   const [obsError, setObsError] = useState<string | null>(null)
 
   const circuit = session.confirmed_circuit || session.detected_circuit
+  const isNe555 = isNe555Circuit(circuit)
+  const formatCtx = { isNe555 }
   const activeTests = session.tests.filter((t) => !t.completed)
   const completedTests = session.tests.filter((t) => t.completed)
   const latestObservation =
@@ -63,7 +66,7 @@ export function DiagnosticWorkspacePage({
       const fresh = await apiClient.getSession(session.session_id)
       onSessionUpdated(fresh)
     } catch (err) {
-      setObsError(formatApiErrorMessage(err, 'Failed to sync session state.'))
+      setObsError(formatApiErrorMessage(err, 'Could not refresh the latest circuit details.'))
     } finally {
       setRefreshing(false)
     }
@@ -83,7 +86,7 @@ export function DiagnosticWorkspacePage({
         onSessionUpdated(mergeObservationResponse(session, res), res)
       }
     } catch (err) {
-      setObsError(formatApiErrorMessage(err, 'Failed to submit measurement.'))
+      setObsError(formatApiErrorMessage(err, 'Could not save this reading. Check your connection and try again.'))
     } finally {
       submitLockRef.current = false
       setSubmitting(false)
@@ -107,7 +110,7 @@ export function DiagnosticWorkspacePage({
               className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
-            Sync
+            Refresh
           </button>
           <button
             type="button"
@@ -133,7 +136,7 @@ export function DiagnosticWorkspacePage({
       <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr_320px] gap-5 items-start">
         {/* Left Column: Circuit Overview (order-4 on mobile, order-1 on desktop) */}
         <div className="order-4 lg:order-1 space-y-4">
-          <ChamferPanel label="CONFIRMED CIRCUIT">
+          <ChamferPanel label="YOUR CIRCUIT">
             <div className="space-y-3 text-sm">
               {circuitImageUrl && (
                 <img
@@ -143,12 +146,15 @@ export function DiagnosticWorkspacePage({
                 />
               )}
               <div>
-                <div className="text-xs text-text-muted">Topology</div>
+                <div className="text-xs text-text-muted">Circuit type</div>
                 <div className="font-mono text-text">{circuit.topology}</div>
+                {circuit.topology.toLowerCase().includes('astable') && (
+                  <p className="mt-1 text-xs text-text-muted">“Astable” means it repeats its on-and-off cycle.</p>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <div className="text-xs text-text-muted">Variant</div>
+                  <div className="text-xs text-text-muted">Main chip or part</div>
                   <div className="font-mono text-xs text-text">
                     {circuit.variant}
                   </div>
@@ -179,7 +185,7 @@ export function DiagnosticWorkspacePage({
                       className="flex items-center justify-between gap-1 text-xs border border-border bg-surface-raised/40 px-2 py-1 rounded-sm"
                     >
                       <span className="font-mono text-text">
-                        {formatComponentName(c.name, c.kind)}{' '}
+                        {formatComponentName(c.name, c.kind, formatCtx)}{' '}
                         <span className="text-text-muted">({c.kind})</span>
                       </span>
                       <span className="font-mono text-primary tabular-nums">
@@ -199,7 +205,7 @@ export function DiagnosticWorkspacePage({
                   </div>
                   <ul className="list-disc list-inside text-xs text-text space-y-0.5">
                     {session.missing_information.map((m, idx) => (
-                      <li key={idx}>{formatStudentText(m)}</li>
+                      <li key={idx}>{formatStudentText(m, formatCtx)}</li>
                     ))}
                   </ul>
                 </div>
@@ -210,19 +216,19 @@ export function DiagnosticWorkspacePage({
 
         {/* Center Column: Current Test, Measurement Form, Verdict, History (order-1 on mobile, order-2 on desktop) */}
         <div className="order-1 lg:order-2 space-y-5">
-          <ChamferPanel label="CURRENT DIAGNOSTIC TEST" accentBorder="info">
+          <ChamferPanel label="YOUR NEXT CHECK" accentBorder="info">
             {activeTests.length === 0 ? (
               <div className="text-sm text-text-muted space-y-3">
                 <p className="text-text">
                   {session.status === 'Resolved'
-                    ? 'Session is Resolved. Review the final report for full verification details.'
+                    ? 'The diagnosis is complete. Open the report to review the checks and readings.'
                     : session.observations.length > 0 &&
                         session.observations[session.observations.length - 1]
                           .verdict.verdict === 'MISMATCH'
-                      ? 'The latest measurement did not match the expected value. Inspect the highlighted hypothesis, check power/wiring on the bench, and review the diagnostic report.'
+                      ? 'The latest reading was different from the reference value. Review the test and possible causes below before changing the circuit.'
                       : session.software_analysis?.supported
-                        ? 'All planned checks for this stage are complete. Compare your measurements with the calculated circuit results below, or open the diagnostic report.'
-                        : 'All planned tests for this stage are complete. Review the hypothesis ledger and open the diagnostic report for documented findings and limitations.'}
+                        ? 'There are no more checks to do right now. Compare your readings with the calculated reference values below, or open the report.'
+                        : 'There are no more checks to do right now. Review the possible causes and open the report for the full results.'}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -231,14 +237,14 @@ export function DiagnosticWorkspacePage({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-primary text-primary hover:bg-primary/10 rounded-sm"
                   >
                     <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-                    Open Diagnostic Report
+                    View report
                   </button>
                 </div>
               </div>
             ) : (
               <div className="space-y-4">
                 {activeTests.map((t) => (
-                  <TestInstructionCard key={t.test_id} test={t} isActive />
+                  <TestInstructionCard key={t.test_id} test={t} isActive isNe555={isNe555} />
                 ))}
               </div>
             )}
@@ -246,10 +252,10 @@ export function DiagnosticWorkspacePage({
 
           {session.software_analysis && (
             <ChamferPanel
-              label="CALCULATED CIRCUIT ANALYSIS"
+              label="CALCULATED CIRCUIT VALUES"
               rightSlot={
                 <span className="px-2 py-0.5 text-[10px] font-mono uppercase border border-info/50 bg-info/10 text-info rounded-sm">
-                  {session.software_analysis.source_label} — NOT MEASURED
+                  Calculated, not measured
                 </span>
               }
             >
@@ -257,46 +263,57 @@ export function DiagnosticWorkspacePage({
                 <div className="space-y-3 text-xs">
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                     <div className="border border-border bg-surface-raised/40 p-2 rounded-sm">
-                      <div className="text-text-muted">Frequency</div>
+                      <div className="text-text-muted">Frequency (how often it repeats)</div>
                       <div className="font-mono text-primary tabular-nums">
-                        {session.software_analysis.frequency_hz} Hz
+                        {session.software_analysis.frequency_hz != null
+                          ? `${Number(session.software_analysis.frequency_hz).toFixed(4)} Hz`
+                          : 'Not available'}
                       </div>
                     </div>
                     <div className="border border-border bg-surface-raised/40 p-2 rounded-sm">
-                      <div className="text-text-muted">Period (T)</div>
+                      <div className="text-text-muted">Period (one full cycle)</div>
                       <div className="font-mono text-text tabular-nums">
-                        {((session.software_analysis.period_s ?? 0) * 1000).toFixed(2)} ms
+                        {session.software_analysis.period_s != null
+                          ? `${(session.software_analysis.period_s * 1000).toFixed(2)} ms`
+                          : 'Not available'}
                       </div>
                     </div>
                     <div className="border border-border bg-surface-raised/40 p-2 rounded-sm">
-                      <div className="text-text-muted">HIGH Time (tH)</div>
+                      <div className="text-text-muted">HIGH time</div>
                       <div className="font-mono text-text tabular-nums">
-                        {((session.software_analysis.t_high_s ?? 0) * 1000).toFixed(2)} ms
+                        {session.software_analysis.t_high_s != null
+                          ? `${(session.software_analysis.t_high_s * 1000).toFixed(2)} ms`
+                          : 'Not available'}
                       </div>
                     </div>
                     <div className="border border-border bg-surface-raised/40 p-2 rounded-sm">
-                      <div className="text-text-muted">LOW Time (tL)</div>
+                      <div className="text-text-muted">LOW time</div>
                       <div className="font-mono text-text tabular-nums">
-                        {((session.software_analysis.t_low_s ?? 0) * 1000).toFixed(2)} ms
+                        {session.software_analysis.t_low_s != null
+                          ? `${(session.software_analysis.t_low_s * 1000).toFixed(2)} ms`
+                          : 'Not available'}
                       </div>
                     </div>
                     <div className="border border-border bg-surface-raised/40 p-2 rounded-sm">
-                      <div className="text-text-muted">Duty Cycle</div>
+                      <div className="text-text-muted">Duty cycle (share of time HIGH)</div>
                       <div className="font-mono text-text tabular-nums">
-                        {session.software_analysis.output_waveform_duty_cycle}%
+                        {session.software_analysis.output_waveform_duty_cycle != null
+                          ? `${session.software_analysis.output_waveform_duty_cycle}%`
+                          : 'Not available'}
                       </div>
                     </div>
                   </div>
                   {session.software_analysis.frequency_min_hz != null &&
                     session.software_analysis.frequency_max_hz != null && (
                       <div className="font-mono text-text-muted">
-                        Tolerance Range: {session.software_analysis.frequency_min_hz} Hz –{' '}
+                        Expected frequency range: {session.software_analysis.frequency_min_hz} Hz –{' '}
                         {session.software_analysis.frequency_max_hz} Hz
                       </div>
                     )}
                   <p className="text-text-muted">
                     {session.software_analysis.notes}
                   </p>
+                  <p className="text-xs text-text-muted">These are calculated reference values, not measurements from your circuit.</p>
                 </div>
               ) : (
                 <p className="text-xs text-text-muted">
@@ -307,14 +324,15 @@ export function DiagnosticWorkspacePage({
           )}
 
           {session.status !== 'Resolved' && (
-            <ChamferPanel label="SUBMIT MEASUREMENT">
+            <ChamferPanel label="ENTER YOUR READING">
               {submitting ? (
-                <LoadingSkeleton message="Analysing evidence..." />
+                <LoadingSkeleton message="Saving your reading..." />
               ) : (
                 <MeasurementForm
                   activeTests={activeTests}
                   submitting={submitting}
                   error={obsError}
+                  isNe555={isNe555}
                   onSubmit={handleSubmitObservation}
                 />
               )}
@@ -322,32 +340,35 @@ export function DiagnosticWorkspacePage({
           )}
 
           {latestObservation && (
-            <ChamferPanel label="LATEST VERDICT">
+            <ChamferPanel label="READING COMPARISON">
               <VerdictBanner
                 verdict={latestObservation.verdict}
                 aiFollowupError={lastObservationResult?.ai_followup_error}
                 nextTest={lastObservationResult?.next_test}
+                isNe555={isNe555}
               />
             </ChamferPanel>
           )}
 
           {completedTests.length > 0 && (
-            <ChamferPanel label={`PREVIOUS TESTS (${completedTests.length})`}>
+            <ChamferPanel label={`COMPLETED CHECKS (${completedTests.length})`}>
               <div className="space-y-3">
                 {completedTests.map((t) => (
                   <TestInstructionCard
                     key={t.test_id}
                     test={t}
                     isActive={false}
+                    isNe555={isNe555}
                   />
                 ))}
               </div>
             </ChamferPanel>
           )}
 
-          <ChamferPanel label="DIAGNOSTIC EVIDENCE LOG">
+          <details className="rounded-md border border-border bg-surface p-4">
+            <summary className="cursor-pointer text-sm font-medium text-text">Advanced diagnostic history</summary>
             {session.evidence_log.length === 0 ? (
-              <p className="text-sm text-text-muted">No log entries yet.</p>
+              <p className="mt-3 text-sm text-text-muted">No detailed history is available yet.</p>
             ) : (
               <ul className="space-y-2 max-h-72 overflow-y-auto pr-1">
                 {session.evidence_log.map((entry, idx) => (
@@ -364,36 +385,30 @@ export function DiagnosticWorkspacePage({
                         </span>
                       </div>
                     </div>
-                    <p className="text-text">{formatStudentText(entry.message)}</p>
+                    <p className="text-text">{formatStudentText(entry.message, formatCtx)}</p>
                   </li>
                 ))}
               </ul>
             )}
-          </ChamferPanel>
+          </details>
         </div>
 
         {/* Right Column: Hypothesis Ledger & Session Status (order-3) */}
         <div className="order-3 space-y-4">
           <ChamferPanel
-            label="SESSION STATUS"
+            label="CASE STATUS"
             rightSlot={<SessionStatusBadge status={session.status} />}
           >
             <div className="space-y-2 text-xs">
               <div>
-                <span className="text-text-muted">Session ID: </span>
-                <span className="font-mono text-text break-all">
-                  {session.session_id}
-                </span>
-              </div>
-              <div>
-                <span className="text-text-muted">Problem: </span>
+                <span className="text-text-muted">What you described: </span>
                 <span className="text-text">{session.problem_description}</span>
               </div>
             </div>
           </ChamferPanel>
 
-          <ChamferPanel label="HYPOTHESIS LEDGER">
-            <HypothesisLedger hypotheses={session.hypotheses} />
+          <ChamferPanel label="POSSIBLE CAUSES">
+            <HypothesisLedger hypotheses={session.hypotheses} isNe555={isNe555} />
           </ChamferPanel>
         </div>
       </div>

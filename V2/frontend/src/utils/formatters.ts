@@ -29,24 +29,70 @@ export function formatMeasurementUnit(unit: string | null | undefined): string {
   return units[unit] || unit
 }
 
-export function formatComponentName(name: string, kind?: string | null): string {
+export interface CircuitFormatContext {
+  isNe555?: boolean
+}
+
+export function isNe555Circuit(
+  circuit?: {
+    topology?: string | null
+    variant?: string | null
+    components?: Array<{ name?: string | null; kind?: string | null }> | null
+  } | null
+): boolean {
+  if (!circuit) return false
+  const summary = `${circuit.variant || ''} ${circuit.topology || ''}`
+  if (/\b(?:ne|lm|sa|se|tlc)?555[a-z]*\b/i.test(summary)) {
+    return true
+  }
+  return Boolean(
+    circuit.components?.some(
+      (c) =>
+        c.kind?.toLowerCase() === 'ic' &&
+        /\b(?:ne|lm|sa|se|tlc)?555[a-z]*\b/i.test(c.name || '')
+    )
+  )
+}
+
+export function formatComponentName(
+  name: string,
+  kind?: string | null,
+  context?: CircuitFormatContext
+): string {
+  if (context?.isNe555 !== true) {
+    return name
+  }
   const upper = name.trim().toUpperCase()
   if (upper === 'RA') return 'R1'
   if (upper === 'RB') return 'R2'
+  if (upper === 'C' && kind?.toLowerCase() === 'capacitor') return 'C1'
   if (upper === 'U1' || upper === 'NE555_TIMER_IC') return 'NE555'
   if (upper.includes('555') && kind?.toLowerCase() === 'ic') return 'NE555'
   return name
 }
 
-export function formatStudentText(text: string | null | undefined): string {
+export function formatStudentText(
+  text: string | null | undefined,
+  context?: CircuitFormatContext
+): string {
   if (!text) return ''
-  return text
-    .replace(/\bNE555_TIMER_IC\b/g, 'NE555')
-    .replace(/\bU1\b/g, 'NE555')
-    .replace(/\bRA\b/g, 'R1')
-    .replace(/\bRB\b/g, 'R2')
+  let formatted = text
+  if (context?.isNe555 === true) {
+    formatted = formatted
+      .replace(/\bNE555_TIMER_IC\b/g, 'NE555')
+      .replace(/\bU1\b/g, 'NE555')
+      .replace(/\bRA\b/g, 'R1')
+      .replace(/\bRB\b/g, 'R2')
+  }
+  return formatted
     .replace(/\bkOhm\b/g, 'kΩ')
+    .replace(/\bMOhm\b/g, 'MΩ')
+    .replace(/\bOhm\b/g, 'Ω')
     .replace(/\buF\b/g, 'µF')
+    .replace(/\bnF\b/g, 'nF')
+    .replace(/([0-9])\s+([kKmM]?Ohm)\b/g, (_match, value, unit) =>
+      `${value} ${formatMeasurementUnit(unit)}`
+    )
 }
 
 /**

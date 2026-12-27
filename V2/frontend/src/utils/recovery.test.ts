@@ -212,12 +212,12 @@ test('browser refresh recovery via localStorage + GET session resolves correct v
 
 test('error formatting produces clear 429/503/general messages and strips stack traces', () => {
   const err429 = new ApiError(429, 'HTTP_429', 'Daily AI request limit (30) reached.')
-  assert.ok(formatApiErrorMessage(err429, 'fallback').includes('daily or session limit'))
+  assert.ok(formatApiErrorMessage(err429, 'fallback').includes('current usage limit'))
 
   const err503 = new ApiError(503, 'HTTP_503', 'Service unavailable', 'sess_abc')
   const msg503 = formatApiErrorMessage(err503, 'fallback')
-  assert.ok(msg503.includes('Image analysis is temporarily unavailable'))
-  assert.ok(msg503.includes('sess_abc'))
+  assert.ok(msg503.includes('Photo analysis is temporarily unavailable'))
+  assert.ok(msg503.includes('Your work is saved'))
 
   const leaked = sanitizeErrorText(
     'Traceback (most recent call last): File "app.py", line 12, google.genai.errors.ServerError',

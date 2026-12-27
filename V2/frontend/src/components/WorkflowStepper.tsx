@@ -9,6 +9,15 @@ const STEPS: WorkflowStep[] = [
   'VERIFY',
 ]
 
+const STEP_LABELS: Record<WorkflowStep, string> = {
+  OBSERVE: 'Describe',
+  INVESTIGATE: 'Plan checks',
+  TEST: 'Measure',
+  ANALYSE: 'Compare results',
+  ADAPT: 'Review causes',
+  VERIFY: 'Confirm',
+}
+
 export function WorkflowStepper({ current }: { current: WorkflowStep }) {
   const currentIdx = STEPS.indexOf(current)
 
@@ -22,9 +31,9 @@ export function WorkflowStepper({ current }: { current: WorkflowStep }) {
             <li key={step} className="flex items-center gap-1.5">
               <div
                 aria-current={isCurrent ? 'step' : undefined}
-                className={`w-full sm:w-auto px-2 py-1 sm:px-2.5 border font-display text-xs uppercase tracking-wide rounded-sm transition-colors whitespace-nowrap ${
+                className={`w-full sm:w-auto px-2 py-1 sm:px-2.5 border text-xs font-medium rounded-sm transition-colors whitespace-nowrap ${
                   isCurrent
-                    ? 'border-primary bg-primary/15 text-primary'
+                    ? 'border-primary bg-primary/10 text-primary'
                     : isDone
                     ? 'border-border bg-surface-raised text-text'
                     : 'border-border bg-surface text-text-muted'
@@ -33,7 +42,7 @@ export function WorkflowStepper({ current }: { current: WorkflowStep }) {
                 <span className="font-mono text-[11px] mr-1 opacity-75">
                   0{idx + 1}
                 </span>
-                {step}
+                {STEP_LABELS[step]}
               </div>
               {idx < STEPS.length - 1 && (
                 <span className="hidden sm:inline text-border font-mono text-xs" aria-hidden="true">

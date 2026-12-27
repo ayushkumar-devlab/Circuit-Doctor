@@ -10,12 +10,14 @@ import {
   areUnitsCompatible,
   inferDefaultUnitForTest,
 } from '../utils/validation'
+import { formatStudentText } from '../utils/formatters'
 
 interface MeasurementFormProps {
   activeTests: TestStep[]
   disabled?: boolean
   submitting?: boolean
   error?: string | null
+  isNe555?: boolean
   onSubmit: (payload: ObservationRequest) => Promise<void> | void
 }
 
@@ -36,8 +38,10 @@ export function MeasurementForm({
   disabled = false,
   submitting = false,
   error = null,
+  isNe555 = false,
   onSubmit,
 }: MeasurementFormProps) {
+  const formatCtx = { isNe555 }
   const [selectedTestId, setSelectedTestId] = useState<string>(
     activeTests[0]?.test_id || ''
   )
@@ -45,7 +49,7 @@ export function MeasurementForm({
   const [continuityState, setContinuityState] = useState<'CONTINUITY' | 'OPEN'>(
     'CONTINUITY'
   )
-  const [unit, setUnit] = useState<MeasurementUnit>(() =>
+  const [unit, setUnit] = useState<MeasurementUnit | ''>(() =>
     inferDefaultUnitForTest(activeTests[0])
   )
   const [instrument, setInstrument] = useState<string>(
@@ -87,13 +91,18 @@ export function MeasurementForm({
     setValidationError(null)
 
     if (!effectiveTestId) {
-      setValidationError('There is no current test waiting for a measurement.')
+      setValidationError('There is no check waiting for a reading right now.')
+      return
+    }
+
+    if (!unit) {
+      setValidationError('Choose the unit shown by your meter before saving this reading.')
       return
     }
 
     if (!areUnitsCompatible(activeTest?.expected_unit, unit)) {
       setValidationError(
-        `The selected unit (${unit}) does not match the unit needed for this test (${activeTest?.expected_unit}).`
+        `That unit does not match this check. Choose ${formatStudentText(activeTest?.expected_unit, formatCtx) || 'the unit shown in the instructions'}.`
       )
       return
     }
@@ -106,19 +115,19 @@ export function MeasurementForm({
     } else {
       const trimmed = measuredValue.trim()
       if (!trimmed) {
-        setValidationError('Measured value is required for numeric units.')
+        setValidationError('Enter the reading shown by your meter.')
         return
       }
       const num = Number(trimmed)
       if (!Number.isFinite(num)) {
-        setValidationError('Measured value must be a finite number.')
+        setValidationError('Enter a number from your meter, such as 4.98.')
         return
       }
       if ((unit === 'Hz' || isResistanceUnit) && num < 0) {
         setValidationError(
           unit === 'Hz'
-            ? 'Frequency cannot be negative.'
-            : 'Resistance cannot be negative.'
+            ? 'Frequency cannot be less than zero.'
+              : 'Resistance cannot be less than zero.'
         )
         return
       }
@@ -129,7 +138,7 @@ export function MeasurementForm({
     if (accuracyPct.trim()) {
       const n = Number(accuracyPct.trim())
       if (!Number.isFinite(n) || n < 0 || n > 50) {
-        setValidationError('Instrument accuracy % must be between 0 and 50.')
+        setValidationError('Meter accuracy must be between 0 and 50%.')
         return
       }
       parsedAcc = n
@@ -139,7 +148,7 @@ export function MeasurementForm({
     if (resolution.trim()) {
       const n = Number(resolution.trim())
       if (!Number.isFinite(n) || n < 0) {
-        setValidationError('Instrument resolution must be >= 0.')
+        setValidationError('The smallest meter step cannot be less than zero.')
         return
       }
       parsedRes = n
@@ -149,7 +158,7 @@ export function MeasurementForm({
     if (fullScale.trim()) {
       const n = Number(fullScale.trim())
       if (!Number.isFinite(n) || n <= 0) {
-        setValidationError('Instrument full scale must be > 0.')
+        setValidationError('The meter’s maximum range must be greater than zero.')
         return
       }
       parsedFs = n
@@ -170,7 +179,7 @@ export function MeasurementForm({
   if (activeTests.length === 0) {
     return (
       <div className="border border-border bg-surface-raised/40 p-4 rounded-sm text-sm text-text-muted">
-        No pending tests are awaiting measurement.
+        There are no readings to enter right now.
       </div>
     )
   }
@@ -183,18 +192,26 @@ export function MeasurementForm({
             htmlFor="obs-test-id"
             className="block text-xs text-text-muted mb-1"
           >
-            Test ID
+            Which check are you saving a reading for?
           </label>
           <select
             id="obs-test-id"
             value={effectiveTestId}
             disabled={disabled || submitting}
-            onChange={(e) => setSelectedTestId(e.target.value)}
+            onChange={(e) => {
+              const nextTestId = e.target.value
+              const nextTest = activeTests.find((test) => test.test_id === nextTestId)
+              setSelectedTestId(nextTestId)
+              setUnit(inferDefaultUnitForTest(nextTest))
+              setInstrument(nextTest?.instrument || '')
+              setMeasuredValue('')
+              setValidationError(null)
+            }}
             className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-sm text-text"
           >
             {activeTests.map((t) => (
               <option key={t.test_id} value={t.test_id}>
-                {t.test_id} — {t.test_point}
+                {formatStudentText(t.objective, formatCtx)}
               </option>
             ))}
           </select>
@@ -205,7 +222,7 @@ export function MeasurementForm({
             htmlFor="obs-measured-value"
             className="block text-xs text-text-muted mb-1"
           >
-            {isContinuityUnit ? 'Continuity Result' : 'Measured Value'}
+            {isContinuityUnit ? 'Did the connection beep?' : 'What did you measure?'}
           </label>
           {isContinuityUnit ? (
             <select
@@ -238,6 +255,7 @@ export function MeasurementForm({
               className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-sm text-text tabular-nums disabled:opacity-60"
             />
           )}
+          <p className="mt-1 text-xs text-text-muted">Enter the actual reading shown by your meter or instrument, not the expected value.</p>
         </div>
 
         <div>
@@ -245,7 +263,7 @@ export function MeasurementForm({
             htmlFor="obs-unit"
             className="block text-xs text-text-muted mb-1"
           >
-            Unit
+            Reading unit
           </label>
           <select
             id="obs-unit"
@@ -254,12 +272,14 @@ export function MeasurementForm({
             onChange={(e) => setUnit(e.target.value as MeasurementUnit)}
             className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-sm text-text"
           >
+            <option value="">Choose a unit</option>
             {ALL_MEASUREMENT_UNITS.map((u) => (
               <option key={u} value={u}>
                 {UNIT_LABELS[u]}
               </option>
             ))}
           </select>
+          <p className="mt-1 text-xs text-text-muted">Choose the unit shown by your instrument.</p>
         </div>
       </div>
 
@@ -269,13 +289,13 @@ export function MeasurementForm({
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label
             htmlFor="obs-instrument"
             className="block text-xs text-text-muted mb-1"
           >
-            Instrument
+            Meter or tool used (optional)
           </label>
           <input
             id="obs-instrument"
@@ -287,72 +307,32 @@ export function MeasurementForm({
             className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-xs text-text"
           />
         </div>
-        <div>
-          <label
-            htmlFor="obs-acc"
-            className="block text-xs text-text-muted mb-1"
-          >
-            Accuracy (±%)
-          </label>
-          <input
-            id="obs-acc"
-            type="number"
-            step="any"
-            min="0"
-            max="50"
-            value={accuracyPct}
-            disabled={disabled || submitting}
-            onChange={(e) => setAccuracyPct(e.target.value)}
-            placeholder="Optional"
-            className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-xs text-text tabular-nums"
-          />
-        </div>
-        <div>
-          <label
-            htmlFor="obs-res"
-            className="block text-xs text-text-muted mb-1"
-          >
-            Resolution
-          </label>
-          <input
-            id="obs-res"
-            type="number"
-            step="any"
-            min="0"
-            value={resolution}
-            disabled={disabled || submitting}
-            onChange={(e) => setResolution(e.target.value)}
-            placeholder="Optional"
-            className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-xs text-text tabular-nums"
-          />
-        </div>
-        <div>
-          <label
-            htmlFor="obs-fs"
-            className="block text-xs text-text-muted mb-1"
-          >
-            Full Scale
-          </label>
-          <input
-            id="obs-fs"
-            type="number"
-            step="any"
-            min="0"
-            value={fullScale}
-            disabled={disabled || submitting}
-            onChange={(e) => setFullScale(e.target.value)}
-            placeholder="Optional"
-            className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-xs text-text tabular-nums"
-          />
-        </div>
       </div>
 
+      <details className="rounded-md border border-border bg-surface p-3">
+        <summary className="cursor-pointer text-sm font-medium text-text">Optional meter accuracy details</summary>
+        <p className="mt-2 text-xs text-text-muted">Leave these blank if they are not printed in your meter manual.</p>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label htmlFor="obs-acc" className="block text-xs text-text-muted mb-1">Accuracy (±%)</label>
+            <input id="obs-acc" type="number" step="any" min="0" max="50" value={accuracyPct} disabled={disabled || submitting} onChange={(e) => setAccuracyPct(e.target.value)} placeholder="Optional" className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-xs text-text tabular-nums" />
+          </div>
+          <div>
+            <label htmlFor="obs-res" className="block text-xs text-text-muted mb-1">Smallest step shown</label>
+            <input id="obs-res" type="number" step="any" min="0" value={resolution} disabled={disabled || submitting} onChange={(e) => setResolution(e.target.value)} placeholder="Optional" className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-xs text-text tabular-nums" />
+          </div>
+          <div>
+            <label htmlFor="obs-fs" className="block text-xs text-text-muted mb-1">Maximum range</label>
+            <input id="obs-fs" type="number" step="any" min="0" value={fullScale} disabled={disabled || submitting} onChange={(e) => setFullScale(e.target.value)} placeholder="Optional" className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 font-mono text-xs text-text tabular-nums" />
+          </div>
+        </div>
+      </details>
       <div>
         <label
           htmlFor="obs-notes"
           className="block text-xs text-text-muted mb-1"
         >
-          Observation Notes
+          Notes about this reading (optional)
         </label>
         <textarea
           id="obs-notes"
@@ -361,7 +341,7 @@ export function MeasurementForm({
           value={notes}
           disabled={disabled || submitting}
           onChange={(e) => setNotes(e.target.value)}
-          placeholder="Probe placement, LED behaviour, or stability notes..."
+          placeholder="For example: reading changed while I held the probe."
           className="w-full bg-surface-raised border border-border rounded-sm px-2.5 py-1.5 text-sm text-text"
         />
       </div>
@@ -382,7 +362,7 @@ export function MeasurementForm({
           className="chamfer inline-flex items-center gap-2 px-4 py-2 bg-primary text-bg font-semibold text-sm hover:opacity-90 disabled:opacity-50"
         >
           <Send className="w-4 h-4" aria-hidden="true" />
-          {submitting ? 'Submitting measurement...' : 'Submit Measurement'}
+          {submitting ? 'Saving reading...' : 'Save reading'}
         </button>
       </div>
     </form>

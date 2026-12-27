@@ -29,3 +29,6 @@ htmlcov/
 
 # Local V2 session database
 V2/backend/data/
+
+# Local Python 3.11 test environment
+V2/.venv311/

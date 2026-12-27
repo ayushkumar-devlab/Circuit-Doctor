@@ -209,7 +209,7 @@ export function App() {
       )}
 
       {hydrating ? (
-        <LoadingSkeleton message="Analysing evidence..." />
+        <LoadingSkeleton message="Checking your circuit information..." />
       ) : view === 'dashboard' || !session ? (
         <DashboardPage
           recentSessions={recentSessions}

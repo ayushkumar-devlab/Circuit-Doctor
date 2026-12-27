@@ -191,7 +191,7 @@ export function DashboardPage({
       setError(
         formatApiErrorMessage(
           err,
-          'Unexpected error while creating diagnostic session.'
+          'Could not start the circuit checks. Please try again.'
         )
       )
     } finally {
@@ -240,8 +240,8 @@ export function DashboardPage({
       <ChamferPanel
         label={
           isRecoveringPerception
-            ? 'RECOVER PENDING SESSION'
-            : 'NEW DIAGNOSTIC SESSION'
+            ? 'PICK UP WHERE YOU LEFT OFF'
+            : 'START HERE'
         }
         accentBorder={isRecoveringPerception ? 'warning' : 'primary'}
       >
@@ -250,11 +250,10 @@ export function DashboardPage({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm font-semibold text-primary">
-                  Try the prepared NE555 astable circuit
+                  Try the 555 timer example
                 </h2>
                 <p className="mt-1 text-xs text-text-muted">
-                  This prepared example does not require an explanation service.
-                  Values and timing are calculated examples, not hardware measurements.
+                  The NE555 is a timer chip that repeatedly switches on and off. Explore the steps with prepared values, not physical measurements.
                 </p>
               </div>
               <button
@@ -264,7 +263,7 @@ export function DashboardPage({
                 className="inline-flex items-center gap-2 px-4 py-2 border border-primary text-primary hover:bg-primary/10 font-semibold text-sm rounded-sm disabled:opacity-50"
               >
                 <Play className="w-4 h-4" aria-hidden="true" />
-                {demoSubmitting ? 'Loading NE555 example...' : 'Try NE555 Example'}
+                {demoSubmitting ? 'Opening example...' : 'Try the 555 timer example'}
               </button>
             </div>
             {demoError && (
@@ -282,16 +281,15 @@ export function DashboardPage({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-warning">
-                  Session Saved — Retry Image Analysis
+                  Your work is saved — try the photo again
                 </span>
-                <span className="font-mono text-text break-all">
-                  {pendingPerceptionSession.session_id}
-                </span>
+                <details className="text-xs">
+                  <summary className="cursor-pointer text-text-muted">Session code</summary>
+                  <span className="mt-1 block break-all font-mono text-text">{pendingPerceptionSession.session_id}</span>
+                </details>
               </div>
               <p className="text-text">
-                Your problem description and specifications are preserved under
-                this session ID. Re-upload or keep your circuit photograph and
-                retry, or enter your circuit components manually without image analysis.
+                Your description is saved. Try another clear photo, or enter the circuit details yourself.
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 {!manualModeOpen && (
@@ -304,7 +302,7 @@ export function DashboardPage({
                     }}
                     className="px-2.5 py-1 border border-info text-info hover:bg-info/10 rounded-sm font-semibold disabled:opacity-50"
                   >
-                    Enter Circuit Manually
+                    Enter circuit details instead
                   </button>
                 )}
                 {onClearPendingPerception && (
@@ -318,7 +316,7 @@ export function DashboardPage({
                     }}
                     className="px-2.5 py-1 border border-border text-text-muted hover:text-text hover:bg-surface-raised rounded-sm disabled:opacity-50"
                   >
-                    Start New Session Instead
+                    Start over
                   </button>
                 )}
               </div>
@@ -343,11 +341,10 @@ export function DashboardPage({
             <form onSubmit={handleSubmit} className="space-y-5" noValidate>
           <div className="space-y-1.5">
             <label className="block text-sm font-medium text-text">
-              Circuit Photograph
+              Circuit photo
             </label>
             <p className="text-xs text-text-muted">
-              Accepted formats: PNG, JPEG, WEBP (max 10 MB). Photographs are validated
-              in-memory and never stored in browser storage.
+              Choose a clear, well-lit photo showing the whole circuit. PNG, JPEG, or WEBP; up to 10 MB.
             </p>
 
             {!previewUrl ? (
@@ -385,19 +382,19 @@ export function DashboardPage({
                     y="16"
                     width="32"
                     height="24"
-                    stroke="#38BDF8"
+                    stroke="#0369A1"
                     strokeWidth="1.5"
                   />
-                  <line x1="16" y1="28" x2="44" y2="28" stroke="#4ADE80" strokeWidth="1.5" />
-                  <line x1="76" y1="28" x2="104" y2="28" stroke="#4ADE80" strokeWidth="1.5" />
-                  <circle cx="16" cy="28" r="2.5" fill="#4ADE80" />
-                  <circle cx="104" cy="28" r="2.5" fill="#4ADE80" />
+                  <line x1="16" y1="28" x2="44" y2="28" stroke="#166534" strokeWidth="1.5" />
+                  <line x1="76" y1="28" x2="104" y2="28" stroke="#166534" strokeWidth="1.5" />
+                  <circle cx="16" cy="28" r="2.5" fill="#166534" />
+                  <circle cx="104" cy="28" r="2.5" fill="#166534" />
                 </svg>
                 <p className="text-sm font-medium text-text mb-1">
-                  No circuit image selected
+                  No photo selected
                 </p>
                 <p className="text-xs text-text-muted mb-3">
-                  Upload a photograph of your electronic circuit to begin analysis.
+                  Choose a photo to identify the parts before we guide the checks.
                 </p>
                 <button
                   type="button"
@@ -406,7 +403,7 @@ export function DashboardPage({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono uppercase border border-info text-info hover:bg-info/10 rounded-sm disabled:opacity-50"
                 >
                   <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                  Browse Files
+                  Choose a circuit photo
                 </button>
               </div>
             ) : (
@@ -461,7 +458,7 @@ export function DashboardPage({
               htmlFor="problem-description"
               className="block text-sm font-medium text-text mb-1"
             >
-              Observed Problem / Objective
+              What is happening with the circuit?
             </label>
             <textarea
               id="problem-description"
@@ -470,28 +467,26 @@ export function DashboardPage({
               value={problem}
               disabled={submitting || isRecoveringPerception}
               onChange={(e) => setProblem(e.target.value)}
-              placeholder="e.g. NE555 astable circuit powered at 9V; output LED stays off and does not blink."
+              placeholder="For example: The LED stays off, or it does not blink."
               className="w-full bg-surface-raised border border-border rounded-sm px-3 py-2 text-sm text-text disabled:opacity-70"
             />
+            <p className="mt-1 text-xs text-text-muted">Describe what you see or what you expected to happen. Do not include guesses about the cause.</p>
           </div>
 
-          <div>
-            <label
-              htmlFor="optional-specs"
-              className="block text-sm font-medium text-text mb-1"
-            >
-              Optional Component Specifications (JSON)
-            </label>
+          <details className="rounded-md border border-border bg-surface p-3">
+            <summary className="cursor-pointer text-sm font-medium text-text">Optional advanced component data</summary>
+            <p className="mt-2 text-xs text-text-muted">For structured component specifications only. Most students can leave this blank and review parts after the photo is analyzed.</p>
+            <label htmlFor="optional-specs" className="mt-3 block text-sm font-medium text-text">Advanced data (JSON)</label>
             <textarea
               id="optional-specs"
               rows={2}
               value={specsJson}
               disabled={submitting || isRecoveringPerception}
               onChange={(e) => setSpecsJson(e.target.value)}
-              placeholder='e.g. {"vcc_volts": 9.0, "R1": "1 kΩ", "R2": "10 kΩ", "C1": "10 µF"}'
-              className="w-full bg-surface-raised border border-border rounded-sm px-3 py-2 font-mono text-xs text-text disabled:opacity-70"
+              placeholder='e.g. {"vcc_volts": 9.0}'
+              className="mt-1 w-full bg-surface-raised border border-border rounded-sm px-3 py-2 font-mono text-xs text-text disabled:opacity-70"
             />
-          </div>
+          </details>
 
           {error && (
             <div
@@ -507,7 +502,7 @@ export function DashboardPage({
           )}
 
           {submitting ? (
-            <LoadingSkeleton message="Analysing evidence..." />
+            <LoadingSkeleton message="Reading your circuit photo..." />
           ) : (
             <div className="flex justify-end">
               <button
@@ -516,7 +511,7 @@ export function DashboardPage({
                 aria-busy={submitting}
                 className="chamfer inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-bg font-semibold text-sm hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {isRecoveringPerception ? 'Retry Image Analysis' : 'Analyse Circuit'}
+                {isRecoveringPerception ? 'Retry photo analysis' : 'Analyze circuit photo'}
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
@@ -527,12 +522,11 @@ export function DashboardPage({
       </ChamferPanel>
 
       <div className="space-y-6">
-        <ChamferPanel label="RECENT SESSIONS">
+        <ChamferPanel label="YOUR RECENT WORK">
           <div className="space-y-3">
             {recentSessions.length === 0 ? (
               <p className="text-sm text-text-muted">
-                No recent sessions stored in this browser. Start a new diagnostic
-                or open an existing session by ID below.
+                No recent work here yet. Start with a circuit photo or try the example.
               </p>
             ) : (
               <ul className="space-y-2">
@@ -545,17 +539,14 @@ export function DashboardPage({
                       className="w-full text-left border border-border bg-surface-raised/50 hover:border-info p-3 rounded-sm space-y-1.5 disabled:opacity-50"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs text-info truncate">
-                          {item.topology}
+                        <span className="text-xs font-medium text-info truncate">
+                          {item.topology.replace(/\bastable\b/i, 'timer')}
                         </span>
                         <SessionStatusBadge status={item.status} />
                       </div>
                       <p className="text-xs text-text line-clamp-2">
                         {item.problem_description}
                       </p>
-                      <div className="font-mono text-[11px] text-text-muted truncate">
-                        {item.session_id}
-                      </div>
                     </button>
                   </li>
                 ))}
@@ -570,7 +561,7 @@ export function DashboardPage({
                 htmlFor="resume-session-id"
                 className="block text-xs text-text-muted"
               >
-                Open Session by ID
+                Open saved work with its code
               </label>
               <div className="flex gap-2">
                 <input
