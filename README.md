@@ -1,4 +1,4 @@
-# ⚡ Circuit Doctor
+# ⚡ Circuit Doc
 
 ### An AI-powered assistant for understanding and troubleshooting electronic circuits.
 
