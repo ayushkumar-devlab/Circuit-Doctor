@@ -5,7 +5,7 @@ async function openDemoWorkspace(page: Page): Promise<string> {
     route.fulfill({ status: 200, contentType: 'text/css', body: '' })
   )
   await page.goto('/')
-  await page.getByRole('button', { name: 'Try the 555 timer example' }).click()
+  await page.getByRole('button', { name: 'Try the NE555 example' }).click()
   await expect(
     page.getByRole('heading', { name: 'Review the NE555 example circuit' })
   ).toBeVisible()
@@ -199,7 +199,7 @@ test('Ask Circuit Doc handles suggested questions, citations, clarification, fal
 
   // 10. Switching to a new session clears stale assistant answers and errors
   await page.getByRole('button', { name: 'Dashboard' }).click()
-  await page.getByRole('button', { name: 'Try the 555 timer example' }).click()
+  await page.getByRole('button', { name: 'Try the NE555 example' }).click()
   await expect(
     page.getByRole('heading', { name: 'Review the NE555 example circuit' })
   ).toBeVisible()

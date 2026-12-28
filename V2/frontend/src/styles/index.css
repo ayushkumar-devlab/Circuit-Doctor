@@ -5,30 +5,38 @@
 @layer base {
   html,
   body {
-    background-color: #0A0F0D;
-    color: #E6EFEA;
+    background-color: #080C0B;
+    color: #EDF5F1;
     font-family: Inter, system-ui, sans-serif;
     font-size: 15px;
     line-height: 1.6;
   }
 
+  h1,
+  h2,
+  h3 {
+    font-family: 'Space Grotesk', Inter, system-ui, sans-serif;
+  }
+
   *:focus-visible {
-    outline: 2px solid #38BDF8;
+    outline: 2px solid #3DF58A;
     outline-offset: 2px;
   }
 }
 
-.chamfer {
-  clip-path: polygon(
-    4px 0,
-    calc(100% - 4px) 0,
-    100% 4px,
-    100% calc(100% - 4px),
-    calc(100% - 4px) 100%,
-    4px 100%,
-    0 calc(100% - 4px),
-    0 4px
-  );
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fade-in-up 220ms ease-out both;
 }
 
 .tabular-nums {

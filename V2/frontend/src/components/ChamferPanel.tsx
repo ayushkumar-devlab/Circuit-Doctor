@@ -9,11 +9,11 @@ interface ChamferPanelProps {
 }
 
 const BORDER_COLOR: Record<NonNullable<ChamferPanelProps['accentBorder']>, string> = {
-  default: 'bg-border',
-  primary: 'bg-primary',
-  info: 'bg-info',
-  warning: 'bg-warning',
-  danger: 'bg-danger',
+  default: 'border-border',
+  primary: 'border-primary/40',
+  info: 'border-info/40',
+  warning: 'border-warning/50',
+  danger: 'border-danger/50',
 }
 
 export function ChamferPanel({
@@ -24,22 +24,22 @@ export function ChamferPanel({
   accentBorder = 'default',
 }: ChamferPanelProps) {
   return (
-    <div className={`chamfer p-px ${BORDER_COLOR[accentBorder]} ${className}`}>
-      <section className="chamfer bg-surface p-4 h-full print-surface">
-        {(label || rightSlot) && (
-          <header className="flex items-center justify-between gap-2 mb-3 pb-2 border-b border-border">
-            {label ? (
-              <h2 className="font-display text-xs uppercase tracking-wider text-text-muted">
-                {label}
-              </h2>
-            ) : (
-              <span />
-            )}
-            {rightSlot && <div className="flex items-center gap-2">{rightSlot}</div>}
-          </header>
-        )}
-        {children}
-      </section>
-    </div>
+    <section
+      className={`rounded-xl border ${BORDER_COLOR[accentBorder]} bg-surface p-5 sm:p-6 transition-colors duration-200 print-surface ${className}`}
+    >
+      {(label || rightSlot) && (
+        <header className="flex items-center justify-between gap-2 mb-3 pb-2.5 border-b border-border">
+          {label ? (
+            <h2 className="font-mono text-[11px] font-semibold uppercase tracking-widest text-text-muted">
+              {label}
+            </h2>
+          ) : (
+            <span />
+          )}
+          {rightSlot && <div className="flex items-center gap-2">{rightSlot}</div>}
+        </header>
+      )}
+      {children}
+    </section>
   )
 }
