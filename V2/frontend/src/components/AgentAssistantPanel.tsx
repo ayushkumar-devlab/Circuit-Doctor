@@ -125,7 +125,7 @@ export function AgentAssistantPanel({
     <ChamferPanel label="ASK CIRCUIT DOC">
       <div className="space-y-4">
         <p className="text-xs text-text-muted">
-          Understand your circuit, measurements and next steps.
+          Your intelligent companion for understanding, diagnosing and solving technical problems.
         </p>
 
         {/* Suggested questions */}

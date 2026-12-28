@@ -29,7 +29,9 @@ test('Ask Circuit Doc handles suggested questions, citations, clarification, fal
   // 1. Assistant renders below primary workflow
   await expect(page.getByRole('heading', { name: 'ASK CIRCUIT DOC' })).toBeVisible()
   await expect(
-    page.getByText('Understand your circuit, measurements and next steps.')
+    page.getByText(
+      'Your intelligent companion for understanding, diagnosing and solving technical problems.'
+    ).first()
   ).toBeVisible()
 
   // 2. Suggested question populates textarea

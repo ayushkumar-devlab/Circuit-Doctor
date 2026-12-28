@@ -1,7 +1,7 @@
 ---
 version: alpha
-name: Circuit Doc Bench
-description: Lab-instrument UI for an evidence-driven circuit debugging agent. Dark bench theme, oscilloscope phosphor accent, restrained pixel/chamfer detail.
+name: Circuit Doc
+description: Circuit Trouble? Call Circuit Doc. Your intelligent companion for understanding, diagnosing and solving technical problems. Dark bench theme, oscilloscope phosphor accent, restrained pixel/chamfer detail.
 colors:
   bg: "#0A0F0D"
   surface: "#111916"

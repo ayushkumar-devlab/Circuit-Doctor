@@ -34,6 +34,7 @@ async function seedPendingSession(page: Page): Promise<void> {
 async function openManualCircuit(page: Page): Promise<void> {
   await page.goto('/')
   await expect(page.getByText('Circuit Doc', { exact: true })).toBeVisible()
+  await expect(page.getByText('Circuit Trouble? Call Circuit Doc.')).toBeVisible()
   await seedPendingSession(page)
   await page.getByRole('button', { name: 'Enter circuit details instead' }).click()
   await expect(

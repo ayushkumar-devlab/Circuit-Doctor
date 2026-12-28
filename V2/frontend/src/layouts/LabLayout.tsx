@@ -35,8 +35,11 @@ export function LabLayout({
                   V2
                 </span>
               </div>
+              <p className="text-xs sm:text-sm font-medium text-text">
+                Circuit Trouble? Call Circuit Doc.
+              </p>
               <p className="text-xs text-text-muted">
-                Don&apos;t just complete the experiment. Understand why it works.
+                Your intelligent companion for understanding, diagnosing and solving technical problems.
               </p>
             </div>
           </div>
