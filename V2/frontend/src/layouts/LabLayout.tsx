@@ -20,27 +20,19 @@ export function LabLayout({
 }: LabLayoutProps) {
   return (
     <div className="min-h-screen flex flex-col bg-bg text-text">
-      <header className="border-b border-border bg-surface no-print">
-        <div className="max-w-[1280px] mx-auto px-6 py-3 flex flex-wrap items-center justify-between gap-4">
+      <header className="sticky top-0 z-40 border-b border-border bg-bg/85 backdrop-blur-md no-print">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 min-h-[64px] py-2 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 border border-primary bg-primary/10 flex items-center justify-center rounded-sm">
+            <div className="w-8 h-8 border border-primary/50 bg-primary/10 flex items-center justify-center rounded-sm shrink-0">
               <Cpu className="w-4 h-4 text-primary" aria-hidden="true" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-semibold tracking-tight text-text">
-                  Circuit Doc
-                </span>
-                <span className="font-display text-xs text-primary uppercase">
-                  V2
-                </span>
-              </div>
-              <p className="text-xs sm:text-sm font-medium text-text">
-                Circuit Trouble? Call Circuit Doc.
-              </p>
-              <p className="text-xs text-text-muted">
-                Your intelligent companion for understanding, diagnosing and solving technical problems.
-              </p>
+            <div className="flex items-center gap-2.5">
+              <span className="font-heading text-base font-semibold tracking-tight text-text leading-none">
+                Circuit Doc
+              </span>{' '}
+              <span className="font-mono text-[11px] font-medium text-primary border border-primary/40 bg-primary/10 px-2 py-0.5 rounded-full leading-none uppercase">
+                V2
+              </span>
             </div>
           </div>
 

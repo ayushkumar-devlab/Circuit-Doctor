@@ -13,7 +13,7 @@ import type {
   SessionReportResponse,
 } from '../types/api'
 
-const DEV_API_BASE_URL = 'http://127.0.0.1:8000'
+const DEV_API_BASE_URL = ''
 
 const metaEnv = (
   import.meta as { env?: { VITE_API_BASE_URL?: string; PROD?: boolean } }

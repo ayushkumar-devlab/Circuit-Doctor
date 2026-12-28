@@ -387,3 +387,21 @@ test('apiClient.askAgent posts question with credentials and parses citations/fa
 
   globalThis.fetch = originalFetch
 })
+
+test('API_BASE_URL defaults to empty string so local dev uses relative /api proxy paths', async () => {
+  const { API_BASE_URL, apiClient } = await import('./api.ts')
+  assert.equal(API_BASE_URL, '')
+
+  let requestedUrl = ''
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    requestedUrl = String(input)
+    return new Response(
+      JSON.stringify({ status: 'ok', service: 'Circuit Doc API', session_store: 'sqlite' }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    )
+  }) as typeof fetch
+
+  await apiClient.getHealth()
+  assert.equal(requestedUrl, '/health')
+  globalThis.fetch = originalFetch
+})

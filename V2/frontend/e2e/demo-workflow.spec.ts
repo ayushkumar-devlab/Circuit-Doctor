@@ -32,7 +32,7 @@ function monitorBrowserIssues(page: Page, expectedHttpStatuses = [404]): string[
 
 async function clickDemo(page: Page): Promise<void> {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Try the 555 timer example' }).click()
+  await page.getByRole('button', { name: 'Try the NE555 example' }).click()
   await expect(
     page.getByRole('heading', { name: 'Review the NE555 example circuit' })
   ).toBeVisible()
@@ -46,7 +46,18 @@ test('student confirms, measures, recovers, and reports the NE555 demo', async (
     route.fulfill({ status: 200, contentType: 'text/css', body: '' })
   )
 
-  await clickDemo(page)
+  await page.goto('/')
+  const headerText = await page.getByRole('banner').innerText()
+  expect(headerText).toContain('Circuit Doc')
+  expect(headerText).not.toContain('Circuit DocV2')
+  await expect(page.getByText('No circuit handy?')).toBeVisible()
+  await expect(page.getByText('Prepared values, not physical measurements.')).toBeVisible()
+  expect(await page.locator('body').innerText()).not.toContain('&#x50;')
+
+  await page.getByRole('button', { name: 'Try the NE555 example' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Review the NE555 example circuit' })
+  ).toBeVisible()
   const issuedCookies = await page.context().cookies(apiUrl)
   const guestCookie = issuedCookies.find((cookie) => cookie.httpOnly)
   expect(guestCookie).toBeDefined()
@@ -178,6 +189,6 @@ test('unavailable image analysis preserves recovery and manual/demo options', as
     page.getByText(/Photo analysis is temporarily unavailable/i)
   ).toBeVisible()
   await expect(page.getByRole('button', { name: 'Enter circuit details instead' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Try the 555 timer example' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Try the NE555 example' })).toBeVisible()
   expect(issues).toEqual([])
 })

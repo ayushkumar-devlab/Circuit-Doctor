@@ -236,42 +236,49 @@ export function DashboardPage({
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-6">
-      <ChamferPanel
-        label={
-          isRecoveringPerception
-            ? 'PICK UP WHERE YOU LEFT OFF'
-            : 'START HERE'
-        }
-        accentBorder={isRecoveringPerception ? 'warning' : 'primary'}
+    <div className="space-y-6 animate-fade-in">
+      {/* Compact centered headline with soft radial glow */}
+      <div className="relative py-2 sm:py-3 text-center">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 -top-6 mx-auto h-32 max-w-xl bg-[radial-gradient(ellipse_at_center,rgba(61,245,138,0.12)_0%,transparent_70%)]"
+        />
+        <div className="relative z-10 mx-auto max-w-2xl space-y-1.5">
+          <h1 className="font-heading text-2xl sm:text-4xl font-bold tracking-tight text-text">
+            Circuit Trouble?{' '}
+            <span className="text-primary">Call Circuit Doc.</span>
+          </h1>
+          <p className="text-xs sm:text-sm text-text-muted">
+            Your intelligent companion for understanding, diagnosing and solving technical problems.
+          </p>
+        </div>
+      </div>
+
+      {/* Main 3:1 Grid */}
+      <div
+        id="upload-workspace"
+        className="grid grid-cols-1 lg:grid-cols-[3fr_1fr] gap-6 items-start"
       >
-        <div className="space-y-5">
-          <div className="border border-primary/50 bg-primary/5 p-4 rounded-sm space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-primary">
-                  Try the 555 timer example
-                </h2>
-                <p className="mt-1 text-xs text-text-muted">
-                  The NE555 is a timer chip that repeatedly switches on and off. Explore the steps with prepared values, not physical measurements.
-                </p>
+        <div className="space-y-4">
+          <ChamferPanel
+            label={
+              isRecoveringPerception
+                ? 'PICK UP WHERE YOU LEFT OFF'
+                : 'DIAGNOSTIC BENCH'
+            }
+          >
+            <div className="space-y-5">
+              {/* Slim progress line */}
+              <div className="flex flex-wrap items-center gap-2 text-xs pb-3 border-b border-border">
+                <span className="inline-flex items-center gap-1.5 font-medium text-primary">
+                  <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
+                  Upload
+                </span>
+                <span className="text-text-muted" aria-hidden="true">→</span>
+                <span className="text-text-muted">Identify parts</span>
+                <span className="text-text-muted" aria-hidden="true">→</span>
+                <span className="text-text-muted">Guided checks</span>
               </div>
-              <button
-                type="button"
-                disabled={demoSubmitting}
-                onClick={handleStartDemo}
-                className="inline-flex items-center gap-2 px-4 py-2 border border-primary text-primary hover:bg-primary/10 font-semibold text-sm rounded-sm disabled:opacity-50"
-              >
-                <Play className="w-4 h-4" aria-hidden="true" />
-                {demoSubmitting ? 'Opening example...' : 'Try the 555 timer example'}
-              </button>
-            </div>
-            {demoError && (
-              <p role="alert" className="text-xs font-mono text-danger">
-                {demoError}
-              </p>
-            )}
-          </div>
 
           {pendingPerceptionSession && (
             <div
@@ -348,59 +355,31 @@ export function DashboardPage({
             </p>
 
             {!previewUrl ? (
-              <div
+                <div
                 onDragOver={(e) => {
                   e.preventDefault()
                   setDragActive(true)
                 }}
                 onDragLeave={() => setDragActive(false)}
                 onDrop={handleDrop}
-                className={`border-2 border-dashed rounded-sm p-6 text-center transition-colors ${
+                className={`border-2 border-dashed rounded-xl p-6 sm:p-8 text-center transition-all duration-200 ${
                   dragActive
-                    ? 'border-primary bg-primary/10'
-                    : 'border-border bg-surface-raised/40 hover:border-info'
+                    ? 'border-primary bg-primary/10 shadow-[0_0_24px_rgba(61,245,138,0.16)]'
+                    : 'border-white/10 bg-surface-raised/50 hover:border-primary/40 hover:bg-surface-raised/80'
                 }`}
               >
-                <svg
-                  viewBox="0 0 120 56"
-                  className="w-28 h-14 mx-auto mb-2 text-text-muted"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <rect
-                    x="4"
-                    y="6"
-                    width="112"
-                    height="44"
-                    rx="2"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeDasharray="4 3"
-                  />
-                  <rect
-                    x="44"
-                    y="16"
-                    width="32"
-                    height="24"
-                    stroke="#0369A1"
-                    strokeWidth="1.5"
-                  />
-                  <line x1="16" y1="28" x2="44" y2="28" stroke="#166534" strokeWidth="1.5" />
-                  <line x1="76" y1="28" x2="104" y2="28" stroke="#166534" strokeWidth="1.5" />
-                  <circle cx="16" cy="28" r="2.5" fill="#166534" />
-                  <circle cx="104" cy="28" r="2.5" fill="#166534" />
-                </svg>
+                <Upload className="w-7 h-7 mx-auto mb-2.5 text-primary/80" aria-hidden="true" />
                 <p className="text-sm font-medium text-text mb-1">
-                  No photo selected
+                  Drop a circuit photo here, or browse
                 </p>
-                <p className="text-xs text-text-muted mb-3">
-                  Choose a photo to identify the parts before we guide the checks.
+                <p className="text-xs text-text-muted mb-4">
+                  PNG, JPEG, WEBP, up to 10 MB
                 </p>
                 <button
                   type="button"
                   disabled={submitting}
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono uppercase border border-info text-info hover:bg-info/10 rounded-sm disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-primary/40 bg-primary/10 text-primary hover:bg-primary/15 rounded-md transition-colors duration-200 disabled:opacity-50"
                 >
                   <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                   Choose a circuit photo
@@ -508,25 +487,48 @@ export function DashboardPage({
               showElapsedHint
             />
           ) : (
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={!selectedFile || submitting}
-                aria-busy={submitting}
-                className="chamfer inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-bg font-semibold text-sm hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {isRecoveringPerception ? 'Retry photo analysis' : 'Analyze circuit photo'}
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
+            <button
+              type="submit"
+              disabled={!selectedFile || submitting}
+              aria-busy={submitting}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-md bg-primary text-bg font-semibold text-sm shadow-[0_0_16px_rgba(61,245,138,0.16)] hover:brightness-110 transition-all duration-200 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed"
+            >
+              {isRecoveringPerception ? 'Retry photo analysis' : 'Analyze circuit photo'}
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </button>
           )}
             </form>
           )}
         </div>
       </ChamferPanel>
 
-      <div className="space-y-6">
-        <ChamferPanel label="YOUR RECENT WORK">
+          {/* Slim example row */}
+          <div className="rounded-xl border border-border bg-surface px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-col gap-1 min-w-0">
+              <span className="text-xs font-medium text-text">No circuit handy?</span>
+              <span className="text-xs text-text-muted">
+                Prepared values, not physical measurements.
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={demoSubmitting}
+              onClick={handleStartDemo}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md border border-primary/40 bg-primary/10 text-primary hover:bg-primary/15 font-medium text-xs transition-colors duration-200 disabled:opacity-50 shrink-0"
+            >
+              <Play className="w-3.5 h-3.5" aria-hidden="true" />
+              {demoSubmitting ? 'Opening...' : 'Try the NE555 example'}
+            </button>
+            {demoError && (
+              <p role="alert" className="w-full text-xs font-mono text-danger">
+                {demoError}
+              </p>
+            )}
+          </div>
+        </div>
+
+      <div className="lg:sticky lg:top-20 space-y-6">
+        <ChamferPanel label="Recent work">
           <div className="space-y-3">
             {recentSessions.length === 0 ? (
               <p className="text-sm text-text-muted">
@@ -594,6 +596,7 @@ export function DashboardPage({
           </div>
         </ChamferPanel>
       </div>
+    </div>
     </div>
   )
 }
