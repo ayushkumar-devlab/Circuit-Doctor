@@ -1,6 +1,6 @@
 # Circuit Doc
 
-### Circuit Trouble? Call Circuit Doc
+### Circuit Trouble? Call Circuit Doc.
 
 **Your intelligent companion for understanding, diagnosing and solving technical problems.**
 
